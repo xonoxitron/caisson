@@ -1,0 +1,34 @@
+[package]
+name = "caisson-sign"
+description = "Plane-B airgapped Ed25519 verify_strict signer, .bee tar/manifest packager, IntentSeal/v1 FROST NO_AI_AUTHORED_SPECS publication gate, BuildTrustBundle/v1 DSSE PAE & C7 declassifier signer"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+
+[dependencies]
+intentseal-verify = { workspace = true, features = ["std", "signing"] }
+caisson-protocol.workspace = true
+serde = { workspace = true, features = ["std"] }
+serde_json = { workspace = true, features = ["std"] }
+blake3 = { workspace = true, features = ["std"] }
+ed25519-dalek = { workspace = true, features = ["std", "rand_core"] }
+frost-ed25519.workspace = true
+rand.workspace = true
+rand_core.workspace = true
+rand_chacha.workspace = true
+zeroize.workspace = true
+hex = { workspace = true, features = ["std"] }
+base64 = { workspace = true, features = ["std"] }
+tar.workspace = true
+uuid.workspace = true
+thiserror = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

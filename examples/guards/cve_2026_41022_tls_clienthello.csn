@@ -1,0 +1,31 @@
+# CAISSON LangSec Boundary-Guard Specification (.csn v1)
+# Target: BULKHEAD RT-7 Post-Disclosure EnvoyWasm .bee Shield
+# CVE-2026-41022: OpenSSL SSL_do_handshake TLS ClientHello Extension Length Overflow
+
+guard "cve-2026-41022-tls-clienthello" {
+    spec_id = "bee-cve-2026-41022-openssl-v1"
+    version = "1.0.0"
+    kind = "BEE_SHIELD_ENVOY_WASM"
+    cve_id = "CVE-2026-41022"
+    disclosure_date = "2026-12-18"
+    target_purl = "pkg:deb/debian/openssl@3.0.11"
+    target_symbols = ["SSL_do_handshake"]
+    target_elf_build_ids = ["4e9a11223344556677889900aabbccddeeff00f1"]
+    predicate_summary = "Reject malformed TLS ClientHello extension len > 4096 on SSL_do_handshake"
+    expected_deny_status_codes = [400, 403]
+
+    bounds {
+        max_input_bytes = 16384
+        max_output_bytes = 256
+        max_fuel = 50000
+        max_memory_pages = 16
+        max_stack_bytes = 16384
+    }
+
+    rules {
+        max_length(16384, deny = 400)
+        require_prefix(offset = 0, hex = "1603", deny = 400)
+        tls_clienthello_max_ext_len(4096, deny = 403)
+        forbid_trailing_bytes(deny = 400)
+    }
+}

@@ -1,0 +1,47 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+*.pdb
+
+# Profiling & coverage
+*.profraw
+*.profdata
+/coverage/
+/lcov.info
+
+# Local secrets, signing keys & environment
+.env
+.env.*
+*.pem
+*.key
+*.sk
+*.secret
+
+# Generated local CAISSON foundry outputs, capsules, caches & FTLC builds
+/caisson-out/
+/dist/
+**/.caisson/cache/
+**/.ftlc-cache/
+/plugins/build/
+*.bee
+*.bee.tar
+*.wasm
+*.dsse.json
+*.sarif
+*.cdx.json
+*.sbm.json
+proof.lock*.json
+intent-seal*.json
+facts*.json
+*.o
+*.a
+
+# Editors & OS artifacts
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+!.vscode/extensions.json

@@ -1,0 +1,24 @@
+# Default ownership across CAISSON
+* @xonoxitron
+
+# Critical Security TCB, Plane-B Verifier & Airgapped Signer
+/crates/intentseal-verify/    @xonoxitron
+/crates/caisson-protocol/     @xonoxitron
+/crates/caisson-dsl/          @xonoxitron
+/crates/caisson-jail/         @xonoxitron
+/crates/caisson-verify/       @xonoxitron
+/crates/caisson-sign/         @xonoxitron
+/crates/caisson-cli/          @xonoxitron
+
+# First-Party Audited FTLC C++23 Plugins & Wasm ABI Shims
+/plugins/                     @xonoxitron
+
+# Build, Release & Supply-Chain Governance (Locked Build-Control Files)
+/Cargo.toml                   @xonoxitron
+/Cargo.lock                   @xonoxitron
+/deny.toml                    @xonoxitron
+/Dockerfile                   @xonoxitron
+/Makefile                     @xonoxitron
+/.github/                     @xonoxitron
+/SECURITY.md                  @xonoxitron
+/THREAT_MODEL.md              @xonoxitron

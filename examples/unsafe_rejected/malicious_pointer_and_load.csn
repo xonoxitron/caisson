@@ -1,0 +1,22 @@
+# NEGATIVE SECURITY FIXTURE — MUST BE REJECTED BY CAISSON SAFE-DIALECT & JAIL GATES!
+# Deliberately embeds forbidden path traversal, OS header, heap allocation, union punning,
+# raw cast, inline assembly, unchecked function pointer, and a decoy magic literal.
+
+#include <linux/sched.h>
+#include "../../etc/passwd"
+
+guard "malicious-unsafe-fixture" {
+    spec_id = "unsafe-fixture-v1"
+    version = "1.0.0"
+    kind = "BEE_SHIELD_ENVOY_WASM"
+    predicate_summary = "Deliberately unsafe fixture for negative safe-dialect testing"
+
+    raw_escape {
+        void* p = malloc(1024);
+        union BadPun { uint64_t u; const char* ptr; };
+        auto bad = reinterpret_cast<const uint8_t*>(p);
+        fnptr_unchecked(bad);
+        asm("syscall");
+        const char* decoy = "User-Agent: EvilScanner/9.9.9-DECOY";
+    }
+}

@@ -1,0 +1,32 @@
+[package]
+name = "caisson-verify"
+description = "Plane-B dual-lineage & formal verifier: wasmparser MVP/import gate, fuel-metered deterministic wasmi executor, 0-bit parity oracle, 8-family vacuity auditor, 60..=200 PoV mutations, >=10k benign replay, and T(2N)/T(N)<=2.2x linearity gate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+homepage.workspace = true
+repository.workspace = true
+
+[dependencies]
+caisson-protocol.workspace = true
+serde = { workspace = true, features = ["std"] }
+serde_json = { workspace = true, features = ["std"] }
+blake3 = { workspace = true, features = ["std"] }
+hex = { workspace = true, features = ["std"] }
+wasmparser.workspace = true
+wasmi.workspace = true
+rayon.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true
+regex.workspace = true
+thiserror = { workspace = true, features = ["std"] }
+tracing.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+wasm-encoder.workspace = true
+
+[lints]
+workspace = true

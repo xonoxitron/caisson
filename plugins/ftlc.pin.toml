@@ -1,0 +1,30 @@
+# Pinned rysana-os/ftlc toolchain manifest for CAISSON Plane-A hermetic builds.
+# Dynamic or repository-supplied FTLC_PLUGIN loading is disabled at compile time.
+
+[upstream]
+repository = "https://github.com/rysana-os/ftlc"
+min_version = "0.4.28"
+license = "MIT WITH Runtime-exception"
+stage2_eq_stage3_required = true
+
+[binary_pin]
+binary_name = "ftlc-caisson"
+# Populate with verified stage2==stage3 SHA-256 hex digest after running plugins/build-ftlc-caisson.sh
+sha256_x86_64_linux = ""
+sha256_aarch64_darwin = ""
+
+[first_party_plugins]
+# Exclusively four audited first-party LangSec plugins fused into ftlc-caisson:
+allowed = [
+    "plugins/src/caisson_re.cpp",
+    "plugins/src/caisson_json.cpp",
+    "plugins/src/caisson_wire.cpp",
+    "plugins/src/caisson_guard.cpp",
+]
+allow_third_party_plugins = false
+
+[hardening]
+forbid_object_outputs = [".o", ".a", ".so"]
+forbid_header_prefixes = ["linux/", "sys/", "asm/"]
+max_stack_frame_bytes = 16384
+max_wasm_memory_bytes = 1048576

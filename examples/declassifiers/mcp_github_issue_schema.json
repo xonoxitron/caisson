@@ -1,0 +1,28 @@
+{
+  "schema_name": "github_issue_enum_v1",
+  "max_depth": 4,
+  "reject_duplicate_keys": true,
+  "fields": {
+    "action_class": {
+      "name": "action_class",
+      "value_kind": "enum",
+      "allowed_values": ["triage", "bug", "security", "feature", "spam"]
+    },
+    "label_count": {
+      "name": "label_count",
+      "value_kind": "u64_range",
+      "min_u64": 0,
+      "max_u64": 32
+    },
+    "safe_repo_id": {
+      "name": "safe_repo_id",
+      "value_kind": "ascii_id",
+      "max_len": 64
+    },
+    "severity": {
+      "name": "severity",
+      "value_kind": "enum",
+      "allowed_values": ["low", "medium", "high", "critical"]
+    }
+  }
+}

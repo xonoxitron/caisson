@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  fmt:
+    name: Format Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+
+  clippy:
+    name: Clippy (-D warnings)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  test:
+    name: Workspace Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Verify no_std intentseal-verify
+        run: |
+          cargo check -p intentseal-verify --no-default-features --locked
+          cargo test -p intentseal-verify --no-default-features --locked
+      - name: Run workspace test suite
+        run: cargo test --workspace --locked
+      - name: Smoke-test CLI doctor, demo, and bench subcommands
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          cargo run --locked --bin caisson -- doctor --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["schema"]=="caisson.doctor.report/v1"'
+          cargo run --locked --bin caisson -- demo --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["schema"]=="caisson.demo.report/v1"'
+          cargo run --locked --bin caisson -- bench --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["schema"]=="caisson.bench.report/v1"'
+
+  doc:
+    name: Rustdoc Check
+    runs-on: ubuntu-latest
+    env:
+      RUSTDOCFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo doc --workspace --no-deps
