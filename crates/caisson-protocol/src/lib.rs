@@ -12,7 +12,10 @@ pub mod bundle;
 pub mod cyclonedx;
 pub mod digest;
 pub mod error;
+pub mod facts;
 pub mod guard;
+pub mod incident;
+pub mod lineage;
 pub mod proof_lock;
 pub mod sarif;
 pub mod sbm;
@@ -49,6 +52,7 @@ pub use crate::digest::{
     sign_domain_jcs, verify_domain_jcs, BLAKE3_PREFIX, ED25519_SIG_PREFIX, SHA256_PREFIX,
 };
 pub use crate::error::ProtocolError;
+pub use crate::facts::{certify_facts_report, facts_violations_to_sarif, require_certified_facts};
 pub use crate::guard::{
     BoresightPovSeedV1, CaissonDeclassifierManifestV1, CaissonFactsReportV1, CaissonGuardSpecV1,
     CaissonProofReceiptV1, DeclassifierFieldSpec, DeclassifierSchemaSpec, DualLineageMode,
@@ -60,6 +64,22 @@ pub use crate::guard::{
     MAX_REQUEST_FUEL, MAX_STACK_FRAME_BYTES, MAX_WASM_ARTIFACT_BYTES, MAX_WASM_MEMORY_BYTES,
     MAX_WASM_MEMORY_PAGES, MIN_BENIGN_COHORT_SAMPLES, MIN_POV_MUTANTS, REQUIRED_VACUITY_FAMILIES,
 };
+pub use crate::incident::{
+    build_eu_cra_incident_tar_gz, parse_eu_cra_incident_tar_gz,
+    parse_eu_cra_incident_tar_gz_with_limit, CausalSubgraph, CausalSubgraphEdge,
+    CausalSubgraphNode, EuCraIncidentBundleV1, OcsfSecurityFinding, ParsedEuCraIncidentArchive,
+    PersistenceArtifactKind, PersistenceArtifactRecord, EU_CRA_ARCHIVE_BUNDLE_PATH,
+    EU_CRA_ARCHIVE_SUBGRAPH_PATH, EU_CRA_EARLY_WARNING_HOURS, EU_CRA_INCIDENT_DOMAIN_SEP,
+    EU_CRA_INCIDENT_SCHEMA_V1, EU_CRA_MAX_ARCHIVE_BYTES, EU_CRA_MAX_ARCHIVE_ENTRIES,
+    EU_CRA_REGULATION,
+};
+pub use crate::lineage::{
+    LineageError, LineageTaint, LineageTaintV1, FLAG_CANARY_ON, FLAG_EBDP_OK, FLAG_OOB_SEAL,
+    FLAG_SANDBOXED, LINEAGE_BAGGAGE_KEY, LINEAGE_ENV_VAR, LINEAGE_HEADER_NAME, TAINT_C_CLEAN,
+    TAINT_C_FIN_LEDGER, TAINT_C_HEALTH_PHI, TAINT_C_IAM_CREDS, TAINT_C_KMS_KEYS, TAINT_C_PII,
+    TAINT_C_PROD_DB, TAINT_C_PROPRIETARY_SRC, TAINT_C_SSH_KEYS, TAINT_I_INTERNAL_DB, TAINT_I_ROOT,
+    TAINT_I_SIGNED, TAINT_I_UNTRUSTED, TAINT_I_VIOLATION,
+};
 pub use crate::proof_lock::{
     FormalCertificateV1, MagicLiteralAuditStatus, ProofLockEntry, ProofLockV1, ProofTier,
     SpecOrigin, SpecOriginKind, CAISSON_DUAL_LINEAGE_CERT_FORMAT, FORMAL_CERT_SCHEMA_V1,
@@ -67,9 +87,18 @@ pub use crate::proof_lock::{
     SPEC_AUTHORITY_POLICY_NO_AI,
 };
 pub use crate::sarif::{
-    SarifArtifactLocation, SarifDriver, SarifLevel, SarifLocation, SarifLog, SarifMessage,
-    SarifPhysicalLocation, SarifRegion, SarifReportingDescriptor, SarifResult, SarifRun, SarifTool,
-    CAISSON_INFORMATION_URI, SARIF_SCHEMA_URI_V2_1_0, SARIF_VERSION_2_1_0,
+    canonical_caisson_rules, compute_sarif_fingerprint, lookup_caisson_rule, SarifArtifactLocation,
+    SarifDriver, SarifLevel, SarifLocation, SarifLog, SarifMessage, SarifPhysicalLocation,
+    SarifRegion, SarifReportingDescriptor, SarifResult, SarifRun, SarifTool,
+    CAISSON_INFORMATION_URI, RULE_CAISSON_DSL_001, RULE_CAISSON_DSL_002, RULE_CAISSON_DSL_003,
+    RULE_CAISSON_DSL_004, RULE_CAISSON_DSL_005, RULE_CAISSON_DSL_006, RULE_CAISSON_DSL_007,
+    RULE_CAISSON_DSL_008, RULE_CAISSON_FACTS_001, RULE_CAISSON_FACTS_002, RULE_CAISSON_FACTS_003,
+    RULE_CAISSON_FACTS_004, RULE_CAISSON_FACTS_005, RULE_CAISSON_FACTS_006,
+    RULE_CAISSON_VERIFY_001, RULE_CAISSON_VERIFY_002, RULE_CAISSON_VERIFY_003,
+    RULE_CAISSON_VERIFY_004, RULE_CAISSON_VERIFY_005, RULE_CAISSON_VERIFY_006,
+    RULE_CAISSON_WASM_001, RULE_CAISSON_WASM_002, RULE_CAISSON_WASM_003, RULE_CAISSON_WASM_004,
+    RULE_CAISSON_WASM_005, SARIF_FINGERPRINT_DOMAIN_SEP, SARIF_FINGERPRINT_KEY_BLAKE3,
+    SARIF_SCHEMA_URI_V2_1_0, SARIF_VERSION_2_1_0,
 };
 pub use crate::sbm::{
     ContainmentTriggerReason, ContainmentTriggerV1, FlowSourceKind, ObservedEdgeV1,

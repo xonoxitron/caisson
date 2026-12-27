@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to **CAISSON** will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-27
+
+### Added (Initial Production-Grade Split-Plane Dual-Lineage Foundry Release)
+
+- **Shared `#![no_std]` + `alloc` Cryptographic Root (`crates/intentseal-verify`):**
+  - Byte-identical Protocol #1 verifier shared with `IRONFORGE` and `CAPLOCK`: strict RFC 8785 JCS (`ryu-js 1.0`, `serde_json/float_roundtrip`, UTF-16 §3.2.3 key ordering, `MAX_JCS_DEPTH=128`), `ed25519-dalek 2.2` `verify_strict` (rejecting malleable signatures and small-order keys), RFC 9591 `FROST_ED25519_SHA512` $M$-of-$N$ verification, and golden vectors `1A-1C`.
+- **Canonical Protocol & Static `--facts` Certifier (`crates/caisson-protocol`):**
+  - Implemented `CaissonGuardSpec/v1`, `CaissonFactsReport/v1`, `CaissonDeclassifierManifest/v1`, `CaissonProofReceipt/v1`, `BoresightPovSeedV1` (`xonoxitron.caisson.pov-seed.v1`), `BeeShieldManifest` + strict 2-entry regular-file `.bee` tar codec (`application/vnd.bulkhead.bee.v1+tar`, §4.6 guardrails: `CVE-YYYY-NNNN+`, non-future `disclosure_date`, `1 <= ttl_days <= 14`, `0.0%` benign divergence, `<= 5.0%` CPU, `<= 10 ms` watchdog), `BuildTrustBundle/v1` DSSE PAE + `pin_declassifier_into_bundle`, `SBM/v1` (`CAISSON_LANGSEC_GUARD` / `CAISSON_C7_DECLASSIFIER`), `ProofLockV1` + `FormalCertificateV1` (`"caisson-dual-lineage-v1"`), `LineageTaintV1` (16B SipHash-2-4), `EuCraIncidentBundleV1` `.tar.gz` parser, `CycloneDX 1.6`, and canonical 25-rule `OASIS SARIF 2.1.0` catalog (`CAISSON-DSL-001..008`, `CAISSON-FACTS-001..006`, `CAISSON-WASM-001..005`, `CAISSON-VERIFY-001..006`).
+  - Implemented `certify_facts_report` enforcing zero syscalls, zero heap allocations, zero exceptions, Kahn topological acyclicity, longest-path stack `<= 16,384` bytes, `fnptr_table <= 16`, and `-O0` vs `-O3` security-barrier preservation.
+- **LangSec Frontend, Safe-Dialect AST Gate & Dual Wasm MVP Emitters (`crates/caisson-dsl`, `plugins/`, `examples/`):**
+  - Declarative `.csn` and annotated `.caisson.cpp` parser + 8-rule safe-dialect AST gate (`CAISSON-DSL-001..008`) emitting structured SARIF 2.1.0 diagnostics.
+  - Linear-time $O(n)$ regex validator/automaton (rejecting backreferences and lookarounds) and strict RFC 8259/8785 JCS transducer IR.
+  - Portable dependency-free C++23 codegen (`<caisson/guard.hpp>`) and two structurally independent pure-Rust Wasm MVP bytecode emitters (`wasm-encoder`).
+  - Four audited first-party `FTLC_PLUGIN` sources (`caisson_re.cpp`, `caisson_json.cpp`, `caisson_wire.cpp`, `caisson_guard.cpp`), hermetic `stage2 == stage3` build script (`plugins/build-ftlc-caisson.sh`), `plugins/ftlc.pin.toml` (`allow_third_party_plugins = false`), and minimal C Wasm MVP shims (`proxy_wasm_v021_shim.c`, `declassifier_reactor_shim.c`).
+  - Reference examples for `CVE-2026-41022` TLS ClientHello, `CVE-2026-51904` HTTP/1.1 smuggling, C7 MCP GitHub issue declassifier, and negative red-team fixture (`examples/unsafe_rejected/malicious_pointer_and_load.csn`).
+- **Plane-A Ephemeral Compiler Sandbox (`crates/caisson-jail`):**
+  - SHA-256 binary pinning (`ftlc.pin.toml`), fail-closed third-party plugin ban, pre-stage symlink/FIFO/traversal/OS-header/`(dev, ino)` TOCTOU hardening, Linux `unshare` (`user/net/pid/ipc/mount`) + `prlimit` + kill/reap timeout runner, post-run `.o`/`.a`/`.so`/`.dylib`/`.dll` scrubbing, and deterministic cross-OS mock/native mode.
+- **Plane-B Bytecode Gate, Fuel-Metered `wasmi` & Dual-Lineage Verifier (`crates/caisson-verify`):**
+  - Pure-Rust `wasmparser` pure-MVP & import-allowlist gate (`CAISSON-WASM-001..005`; `0` imports for C7, `env.proxy_*` only for `EnvoyWasm`, zero `wasi_snapshot_preview1`, zero `memory.grow`, zero `start` section, zero mutable exported globals, `<= 16` pages, `<= 64 KiB`).
+  - Stateless fuel-metered deterministic `wasmi 2.0` runtime (`<= 50,000` fuel, fail-CLOSED `OutOfFuel`, strict pure-Rust RFC 8785 JCS schema re-validation).
+  - 0-bit dual-lineage equivalence oracle, 8-family vacuity killer + magic-literal decoy auditor, deterministic `ChaCha20Rng` `60..=200` structural PoV mutation harness (with `BoresightPovSeedV1` support), parallel `rayon` `>= 10,000`-sample benign cohort replay (`0.0%` divergence), and `1..=16 KiB` adversarial linearity proof (`<= 2.2x`).
+- **Plane-B Airgapped Signer & FROST Quorum Packager (`crates/caisson-sign`):**
+  - `Zeroizing` Ed25519 keys with atomic `0o600` persistence, strict small-order/non-canonical key rejection, `NO_AI_AUTHORED_SPECS` out-of-band FROST 2-of-3 `IntentSeal/v1` publication gate & minter (off-workstation hardware attestation required), `.bee` and C7 offline verifiers, and `BuildTrustBundle/v1` DSSE pinning.
+- **Unified 11-Subcommand CLI (`crates/caisson-cli`):**
+  - Single static `caisson` binary implementing `init`, `compile`, `verify`, `forge-bee`, `forge-declassifier`, `verify-bee`, `verify-declassifier`, `doctor`, `demo`, `bench`, and `seal` with global `--json` output and fail-closed exit codes.
+- **Unified 7-Tool Suite Interoperability & Enterprise Documentation:**
+  - Full Day-1 wire compatibility with `ASMIE` (`v0.4.1`), `BORESIGHT` (`v0.6.0`), `METAMORPH` (`v3.2.0`), `IRONFORGE` (`v0.4.0`), `CAPLOCK` (`v0.4.0`), and `BULKHEAD` (`v0.4.0`), plus `README.md`, `ARCHITECTURE.md`, `THREAT_MODEL.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `CONTRIBUTING.md`, `llms.txt`, and `docs/GETTING_STARTED.md`.
+- **Verification & Release Benchmarks:**
+  - Workspace quality gates: `#![forbid(unsafe_code)]` (7/7 crates), `cargo fmt --all -- --check`, `RUSTFLAGS="-D warnings" cargo clippy --workspace --all-targets --locked -- -D warnings` (default + `--all-features`), `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked`, `31 / 31` `#![no_std]` `intentseal-verify` tests (`--no-default-features`), and **`274 / 274`** workspace tests passing (`intentseal-verify` 34, `caisson-protocol` 55, `caisson-dsl` 38, `caisson-jail` 38, `caisson-verify` 51, `caisson-sign` 32, `caisson-cli` 26; `0` failed, `0` ignored).
+  - Live `--release` benchmarks (`linux/x86_64`, `./target/release/caisson bench --iterations 100 --json` & `demo --json`): `275.94 us` p50 LangSec compile + `--facts` + dual Wasm MVP emit (`3,473 ops/sec`), `15.48 us` p50 `wasmparser` pure-MVP gate (`60,027 ops/sec`), `6.55 us` p50 fuel-metered `wasmi` `.bee` TLS guard (`150,680 ops/sec`, `243` fuel), `15.70 us` p50 fuel-metered `wasmi` C7 JCS declassifier (`49,642 ops/sec`, `8,274` fuel), worst-case `1..=16 KiB` linearity `1.985x <= 2.2x` (`1.000x` TLS / `1.985x` HTTP / `1.496x` C7), and `152 ms` full end-to-end `caisson demo --json`.

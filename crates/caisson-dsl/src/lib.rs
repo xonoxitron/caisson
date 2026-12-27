@@ -1,17 +1,49 @@
 //! # `caisson-dsl`
 //!
 //! LangSec boundary-guard and `CAPLOCK` C7 declassifier frontend:
-//! - Safe-dialect AST checker enforcing zero raw pointers, zero heap allocations, zero unions,
-//!   zero recursion, zero inline asm/syscalls, and strict `__load`/`#include`/`#embed` path bans.
-//! - $O(n)$ linear-time regex/finite-automaton and strict RFC 8259/8785 JSON/JCS transducer IR.
-//! - Portable dependency-free C++23 codegen for dual-lineage `ftlc-caisson` & `clang` parity.
-//! - Direct pure-Rust Wasm MVP bytecode emitter (`wasm-encoder`) so CAISSON works 100% natively
-//!   even on hosts without `ftlc` or `clang` installed.
+//! - Safe-dialect AST & lexical gate enforcing all 8 CAISSON rules (`CAISSON-DSL-001`..=`008`):
+//!   zero raw pointer arithmetic / unsafe casts, zero heap/alloca/VLA allocations, zero unions /
+//!   raw `memcpy`, zero inline asm / `setjmp` / exceptions / `goto`, zero unchecked fnptrs,
+//!   strict `__load`/`#include`/`#embed` path & OS-header bans, call-graph acyclicity, and
+//!   decoy magic-literal rejection with structured OASIS SARIF 2.1.0 diagnostics.
+//! - Declarative `.csn` and annotated `.caisson.cpp` parser producing canonical `CaissonGuardSpec/v1`.
+//! - $O(n)$ linear-time regex validator/automaton and strict RFC 8259/8785 JSON/JCS transducer IR.
+//! - Portable dependency-free C++23 codegen (`<caisson/guard.hpp>`) for dual-lineage
+//!   `ftlc-caisson` & `clang` parity.
+//! - Dual independent pure-Rust Wasm MVP bytecode emitters (`primary_wasm` + `secondary_wasm`)
+//!   with zero unauthorized imports, zero `memory.grow`, zero `start` section, zero mutable
+//!   exported globals, and matching `CaissonFactsReport/v1` + `SBM/v1` outputs.
 
 #![forbid(unsafe_code)]
 
-use caisson_protocol::{CaissonFactsReportV1, CaissonGuardSpecV1, SbmManifestV1};
+pub mod cpp_codegen;
+pub mod dialect;
+pub mod ir;
+pub mod parser;
+pub mod wasm_codegen;
+
+use caisson_protocol::{
+    blake3_digest, CaissonFactsReportV1, CaissonGuardSpecV1, SarifLog, SbmManifestV1,
+};
 use thiserror::Error;
+
+pub use crate::cpp_codegen::emit_portable_cpp;
+pub use crate::dialect::{
+    check_safe_dialect, check_safe_dialect_sarif, check_safe_dialect_with_base_dir,
+    dialect_findings_to_sarif, RULE_DECOY_MAGIC_LITERAL, RULE_DYNAMIC_ALLOCATION,
+    RULE_FORBIDDEN_PATH_OR_HEADER, RULE_RAW_POINTER_OR_CAST, RULE_RECURSION_CYCLE,
+    RULE_UNCHECKED_FNPTR, RULE_UNION_OR_RAW_MEM, RULE_UNSTRUCTURED_OR_ASM,
+    SAFE_DIALECT_RULE_CATALOG,
+};
+pub use crate::ir::{
+    compile_ir, compile_pattern, validate_linear_regex, CompiledDeclassifierField,
+    CompiledDeclassifierSchema, CompiledDfa, CompiledFieldDomain, CompiledPattern, CompiledRule,
+    TransducerIr, WasmMemoryLayout, MAX_DFA_STATES, MAX_REGEX_PATTERN_LEN,
+};
+pub use crate::parser::{parse_caisson_cpp, parse_csn, parse_spec};
+pub use crate::wasm_codegen::{
+    emit_primary_wasm, emit_secondary_wasm, synthesize_facts_report, synthesize_sbm_manifest,
+};
 
 /// Errors returned by `caisson-dsl` parsing, safe-dialect checking, or code generation.
 #[derive(Debug, Error)]
@@ -82,73 +114,62 @@ pub struct CompiledTransducer {
     pub sbm: SbmManifestV1,
 }
 
-/// Checks raw guard/declassifier source text against the CAISSON safe-dialect rules and returns
-/// all violations without short-circuiting.
-#[must_use]
-pub fn check_safe_dialect(source: &str) -> Vec<DialectFinding> {
-    let mut findings = Vec::new();
-    let banned_tokens: &[(&str, &str, &str)] = &[
-        (
-            "CAISSON-DSL-001",
-            "reinterpret_cast",
-            "reinterpret_cast is forbidden in LangSec safe dialect",
-        ),
-        (
-            "CAISSON-DSL-002",
-            "malloc(",
-            "dynamic heap allocation (malloc) is forbidden",
-        ),
-        (
-            "CAISSON-DSL-002",
-            "calloc(",
-            "dynamic heap allocation (calloc) is forbidden",
-        ),
-        (
-            "CAISSON-DSL-002",
-            "realloc(",
-            "dynamic heap allocation (realloc) is forbidden",
-        ),
-        (
-            "CAISSON-DSL-002",
-            "alloca(",
-            "dynamic stack allocation (alloca) is forbidden",
-        ),
-        (
-            "CAISSON-DSL-003",
-            "union ",
-            "union type punning is forbidden",
-        ),
-        ("CAISSON-DSL-004", "__asm", "inline assembly is forbidden"),
-        ("CAISSON-DSL-004", "asm(", "inline assembly is forbidden"),
-        (
-            "CAISSON-DSL-005",
-            "fnptr_unchecked",
-            "unchecked function pointers are forbidden",
-        ),
-    ];
+/// Runs the full `caisson-dsl` compilation pipeline (safe-dialect gate -> parser -> linear IR ->
+/// portable C++23 -> dual pure-Wasm MVP binaries -> `--facts` + `SBM/v1`) on raw `.csn` or
+/// `.caisson.cpp` source text.
+pub fn compile_source(source: &str, source_file: &str) -> Result<CompiledTransducer, DslError> {
+    let (res, _sarif) = compile_source_with_sarif(source, source_file);
+    res
+}
 
-    for (idx, line) in source.lines().enumerate() {
-        let line_no = u32::try_from(idx + 1).unwrap_or(u32::MAX);
-        for &(rule_id, needle, msg) in banned_tokens {
-            if line.contains(needle) {
-                findings.push(DialectFinding {
-                    rule_id,
-                    line: line_no,
-                    message: msg.to_owned(),
-                });
-            }
-        }
-        if (line.contains("__load") || line.contains("#include") || line.contains("#embed"))
-            && (line.contains("..") || line.contains("\"/") || line.contains("<linux/"))
-        {
-            findings.push(DialectFinding {
-                rule_id: "CAISSON-DSL-006",
-                line: line_no,
-                message:
-                    "path traversal, absolute path, or forbidden <linux/*> header in directive"
-                        .to_owned(),
-            });
-        }
+/// Runs the full `caisson-dsl` compilation pipeline and always returns a structured OASIS
+/// SARIF 2.1.0 [`SarifLog`] alongside the compilation result.
+pub fn compile_source_with_sarif(
+    source: &str,
+    source_file: &str,
+) -> (Result<CompiledTransducer, DslError>, SarifLog) {
+    let findings = check_safe_dialect(source);
+    let sarif = dialect_findings_to_sarif(&findings, source_file);
+    if let Some(first) = findings.first() {
+        return (
+            Err(DslError::SafeDialectViolation {
+                rule_id: first.rule_id,
+                line: first.line,
+                message: first.message.clone(),
+            }),
+            sarif,
+        );
     }
-    findings
+
+    let spec = match parse_spec(source, Some(source_file)) {
+        Ok(s) => s,
+        Err(e) => return (Err(e), sarif),
+    };
+
+    let compiled = compile_spec(&spec, source_file);
+    (compiled, sarif)
+}
+
+/// Compiles an already-parsed [`CaissonGuardSpecV1`] into portable C++23, dual pure-Wasm MVP
+/// binaries, static `--facts` certification, and `IRONFORGE` `SBM/v1`.
+pub fn compile_spec(
+    spec: &CaissonGuardSpecV1,
+    source_file: &str,
+) -> Result<CompiledTransducer, DslError> {
+    let ir = compile_ir(spec)?;
+    let portable_cpp = emit_portable_cpp(&ir);
+    let primary_wasm = emit_primary_wasm(&ir)?;
+    let secondary_wasm = emit_secondary_wasm(&ir)?;
+    let primary_blake3 = blake3_digest(&primary_wasm);
+    let facts_report = synthesize_facts_report(&ir);
+    let sbm = synthesize_sbm_manifest(&ir, source_file, &primary_blake3);
+
+    Ok(CompiledTransducer {
+        spec: ir.spec,
+        portable_cpp,
+        primary_wasm,
+        secondary_wasm,
+        facts_report,
+        sbm,
+    })
 }

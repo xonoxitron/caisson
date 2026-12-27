@@ -16,7 +16,7 @@ serde_json = { workspace = true, features = ["std"] }
 blake3 = { workspace = true, features = ["std"] }
 hex = { workspace = true, features = ["std"] }
 wasmparser.workspace = true
-wasmi.workspace = true
+wasmi = { workspace = true, features = ["auto-dispatch"] }
 rayon.workspace = true
 rand.workspace = true
 rand_chacha.workspace = true
