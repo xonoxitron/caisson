@@ -1,0 +1,133 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="CAISSON: Split-Plane Dual-Lineage LangSec Foundry">
+  <defs>
+    <pattern id="socialDot" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="0.75" fill="#F0F6FC" fill-opacity="0.08"/>
+    </pattern>
+    <radialGradient id="socialBg" cx="50%" cy="45%" r="72%">
+      <stop offset="0%" stop-color="#111A24"/>
+      <stop offset="100%" stop-color="#0B1117"/>
+    </radialGradient>
+    <radialGradient id="socialCopperGlow" cx="17%" cy="44%" r="38%">
+      <stop offset="0%" stop-color="#E05A2B" stop-opacity="0.18"/>
+      <stop offset="60%" stop-color="#E05A2B" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#E05A2B" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="socialCyanGlow" cx="84%" cy="22%" r="36%">
+      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#22D3EE" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="socialRule" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#E05A2B"/>
+      <stop offset="50%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Ground + dot matrix + copper/cyan foundry focal depth -->
+  <rect x="0" y="0" width="1280" height="640" fill="url(#socialBg)"/>
+  <rect x="0" y="0" width="1280" height="640" fill="url(#socialDot)"/>
+  <rect x="0" y="0" width="1280" height="640" fill="url(#socialCopperGlow)"/>
+  <rect x="0" y="0" width="1280" height="640" fill="url(#socialCyanGlow)"/>
+
+  <!-- Subtle concentric chamber gauge backdrop behind emblem -->
+  <g fill="none" stroke="#31455C" stroke-opacity="0.40">
+    <circle cx="212" cy="274" r="178" stroke-width="1.1"/>
+    <circle cx="212" cy="274" r="236" stroke-width="0.9" stroke-dasharray="4 8"/>
+    <path d="M388.48 297.23L400.37 298.80 M383.93 320.07L395.53 323.18 M376.45 342.12L387.54 346.71 M366.15 363.00L376.54 369.00 M353.22 382.36L362.74 389.66 M337.87 399.87L346.35 408.35 M320.36 415.22L327.66 424.74 M301.00 428.15L307.00 438.54 M280.12 438.45L284.71 449.54 M258.07 445.93L261.18 457.53 M235.23 450.48L236.80 462.37 M188.77 450.48L187.20 462.37 M165.93 445.93L162.82 457.53 M143.88 438.45L139.29 449.54 M123.00 428.15L117.00 438.54 M103.64 415.22L96.34 424.74 M86.13 399.87L77.65 408.35 M70.78 382.36L61.26 389.66 M57.85 363.00L47.46 369.00 M47.55 342.12L36.46 346.71 M40.07 320.07L28.47 323.18 M35.52 297.23L23.63 298.80 M35.52 250.77L23.63 249.20 M40.07 227.93L28.47 224.82 M47.55 205.88L36.46 201.29 M57.85 185.00L47.46 179.00 M70.78 165.64L61.26 158.34 M86.13 148.13L77.65 139.65 M103.64 132.78L96.34 123.26 M123.00 119.85L117.00 109.46 M143.88 109.55L139.29 98.46 M165.93 102.07L162.82 90.47 M188.77 97.52L187.20 85.63 M235.23 97.52L236.80 85.63 M258.07 102.07L261.18 90.47 M280.12 109.55L284.71 98.46 M301.00 119.85L307.00 109.46 M320.36 132.78L327.66 123.26 M337.87 148.13L346.35 139.65 M353.22 165.64L362.74 158.34 M366.15 185.00L376.54 179.00 M376.45 205.88L387.54 201.29 M383.93 227.93L395.53 224.82 M388.48 250.77L400.37 249.20" stroke-width="1.1"/>
+  </g>
+
+  <!-- Precision corner crop brackets -->
+  <path d="M 24 46 L 24 24 L 46 24 M 1234 24 L 1256 24 L 1256 46 M 24 594 L 24 616 L 46 616 M 1234 616 L 1256 616 L 1256 594" fill="none" stroke="#31455C" stroke-width="1.5" stroke-opacity="0.80"/>
+
+  <!-- TOP STATUS BAR -->
+  <circle cx="76" cy="70" r="6.5" fill="#10B981" fill-opacity="0.22"/>
+  <circle cx="76" cy="70" r="3.6" fill="#10B981"/>
+  <text x="94" y="74.5" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="13" font-weight="700" letter-spacing="2.0" fill="#9FB1C5">SPLIT-PLANE DUAL-LINEAGE LANGSEC FOUNDRY · ZERO-LLM TCB</text>
+
+  <rect x="978" y="50" width="230" height="38" rx="8" fill="#131C26" stroke="#31455C" stroke-width="1.2"/>
+  <text x="1093" y="74" text-anchor="middle" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="13" font-weight="700" letter-spacing="1.2" fill="#F0F6FC">v0.1.1 · APACHE-2.0</text>
+
+  <!-- CENTER STAGE: LEFT EMBLEM + RIGHT HERO LOCKUP -->
+  <g transform="translate(212.00, 274.00) scale(0.72000)">
+    <!-- Pressurized Caisson Chamber Octagon -->
+    <polygon points="-116.00,-166.00 116.00,-166.00 166.00,-116.00 166.00,116.00 116.00,166.00 -116.00,166.00 -166.00,116.00 -166.00,-116.00" fill="#131C26" stroke="#31455C" stroke-width="4.5" stroke-linejoin="round"/>
+    <polygon points="-102.00,-144.00 102.00,-144.00 144.00,-102.00 144.00,102.00 102.00,144.00 -102.00,144.00 -144.00,102.00 -144.00,-102.00" fill="#0D151D" stroke="#1F2D3D" stroke-width="2.2" stroke-linejoin="round"/>
+    
+    <!-- Chamber pressure bolts -->
+    <circle cx="-116" cy="-116" r="6.5" fill="#0B1117" stroke="#F59E0B" stroke-width="2.4"/>
+    <circle cx="116" cy="-116" r="6.5" fill="#0B1117" stroke="#F59E0B" stroke-width="2.4"/>
+    <circle cx="-116" cy="116" r="6.5" fill="#0B1117" stroke="#F59E0B" stroke-width="2.4"/>
+    <circle cx="116" cy="116" r="6.5" fill="#0B1117" stroke="#F59E0B" stroke-width="2.4"/>
+    <!-- Left & right pressurized side clamps -->
+    <rect x="-176" y="-26" width="14" height="52" rx="3" fill="#E05A2B"/>
+    <rect x="162" y="-26" width="14" height="52" rx="3" fill="#22D3EE"/>
+    <!-- Top & bottom structural pressure flanges -->
+    <rect x="-44" y="-176" width="88" height="14" rx="3" fill="#1A2533" stroke="#31455C" stroke-width="2.2"/>
+    <rect x="-44" y="162" width="88" height="14" rx="3" fill="#1A2533" stroke="#31455C" stroke-width="2.2"/>
+    <rect x="-18" y="-173" width="36" height="8" rx="2" fill="#F59E0B"/>
+    <rect x="-18" y="165" width="36" height="8" rx="2" fill="#10B981"/>
+
+    <!-- Dual-Lineage LangSec Prism Channels converging into central verification plane -->
+    <!-- Left Lineage (FTLC-WASI / Copper-Brick) -->
+    <polygon points="-136,-54 -84,-54 -62,0 -84,54 -136,54 -114,0" fill="#E05A2B" fill-opacity="0.16" stroke="#E05A2B" stroke-width="3.2" stroke-linejoin="round"/>
+    <path d="M -126 -24 L -94 -24 L -82 0 L -94 24 L -126 24" fill="none" stroke="#E05A2B" stroke-width="3.0" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Right Lineage (Clang-WASI / LangSec Cyan) -->
+    <polygon points="136,-54 84,-54 62,0 84,54 136,54 114,0" fill="#22D3EE" fill-opacity="0.14" stroke="#22D3EE" stroke-width="3.2" stroke-linejoin="round"/>
+    <path d="M 126 -24 L 94 -24 L 82 0 L 94 24 L 126 24" fill="none" stroke="#22D3EE" stroke-width="3.0" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Split-Plane Central Verification Axis -->
+    <line x1="0" y1="-138" x2="0" y2="-92" stroke="#F59E0B" stroke-width="3.5" stroke-linecap="round"/>
+    <line x1="0" y1="92" x2="0" y2="138" stroke="#10B981" stroke-width="3.5" stroke-linecap="round"/>
+
+    <!-- Wasm Hexagon Lock Core -->
+    <polygon points="0.00,-86.00 74.48,-43.00 74.48,43.00 0.00,86.00 -74.48,43.00 -74.48,-43.00" fill="#0B1117"/>
+    <path d="M 0.00 -86.00 L -74.48 -43.00 L -74.48 43.00 L 0.00 86.00" fill="none" stroke="#E05A2B" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 0.00 -86.00 L 74.48 -43.00 L 74.48 43.00 L 0.00 86.00" fill="none" stroke="#22D3EE" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <polygon points="0.00,-66.00 57.16,-33.00 57.16,33.00 0.00,66.00 -57.16,33.00 -57.16,-33.00" fill="none" stroke="#31455C" stroke-width="2.0" stroke-linejoin="round"/>
+
+    <!-- Top & Bottom Hexagon Seal Nodes -->
+    <polygon points="0,-95 9,-86 0,-77 -9,-86" fill="#F59E0B"/>
+    <polygon points="0,77 9,86 0,95 -9,86" fill="#10B981"/>
+
+    <!-- Central Certified Lock / Zero-Import Transducer Core -->
+    <path d="M -21 -8 L -21 -22 A 21 21 0 0 1 21 -22 L 21 -8" fill="none" stroke="#F0F6FC" stroke-width="7.5" stroke-linecap="round"/>
+    <rect x="-32" y="-9" width="64" height="48" rx="9" fill="#131C26" stroke="#F0F6FC" stroke-width="4.5"/>
+    <circle cx="0" cy="11" r="8.5" fill="#10B981"/>
+    <path d="M -3.5 17 L 3.5 17 L 5.5 29 L -5.5 29 Z" fill="#10B981"/>
+  </g>
+
+  <text x="404" y="256" font-family="'Inter','SF Pro Display',-apple-system,BlinkMacSystemFont,'Segoe UI','Nimbus Sans','Helvetica Neue','Liberation Sans','Noto Sans',sans-serif" font-size="96" font-weight="800" letter-spacing="10" fill="#F0F6FC">CAISSON</text>
+  <rect x="408" y="276" width="520" height="4" rx="2" fill="url(#socialRule)"/>
+
+  <text x="408" y="326" font-family="'Inter','SF Pro Display',-apple-system,BlinkMacSystemFont,'Segoe UI','Nimbus Sans','Helvetica Neue','Liberation Sans','Noto Sans',sans-serif" font-size="28" font-weight="600" fill="#F0F6FC">Compiler-verified Wasm MVP guards &amp; C7 declassifiers.</text>
+
+  <text x="408" y="368" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="13.8" font-weight="500" fill="#9FB1C5">Jailed FTLC + Clang-WASI · wasmparser + wasmi · BULKHEAD .bee · CAPLOCK C7</text>
+
+  <!-- BOTTOM 4-METRIC TELEMETRY DOCK -->
+  <rect x="72" y="446" width="1136" height="122" rx="12" fill="#131C26" stroke="#1F2D3D" stroke-width="1.2"/>
+  <line x1="356" y1="464" x2="356" y2="550" stroke="#1F2D3D" stroke-width="1"/>
+  <line x1="640" y1="464" x2="640" y2="550" stroke="#1F2D3D" stroke-width="1"/>
+  <line x1="924" y1="464" x2="924" y2="550" stroke="#1F2D3D" stroke-width="1"/>
+
+  <!-- Cell 1 -->
+  <text x="98" y="498" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="30" font-weight="700" fill="#E05A2B">6.55 us</text>
+  <text x="98" y="532" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="12.5" font-weight="500" fill="#9FB1C5">wasmi .bee Guard · 150.7k/s</text>
+
+  <!-- Cell 2 -->
+  <text x="382" y="498" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="30" font-weight="700" fill="#22D3EE">0 Imports</text>
+  <text x="382" y="532" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="12.5" font-weight="500" fill="#9FB1C5">Pure Wasm MVP · &lt;= 64 KiB</text>
+
+  <!-- Cell 3 -->
+  <text x="666" y="498" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="30" font-weight="700" fill="#10B981">0-Bit Parity</text>
+  <text x="666" y="532" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="12.5" font-weight="500" fill="#9FB1C5">Dual-Lineage · 8/8 Vacuity</text>
+
+  <!-- Cell 4 -->
+  <text x="950" y="498" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="30" font-weight="700" fill="#F59E0B">FROST 2-of-3</text>
+  <text x="950" y="532" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="12.5" font-weight="500" fill="#9FB1C5">no_std Quorum · 152 ms Demo</text>
+
+  <!-- MICRO FOOTER RAIL -->
+  <text x="72" y="608" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="12.5" font-weight="600" letter-spacing="0.8" fill="#7A8FA6">github.com/xonoxitron/caisson</text>
+  <circle cx="798" cy="603.5" r="3.4" fill="#10B981"/>
+  <text x="1208" y="608" text-anchor="end" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="12.2" font-weight="600" letter-spacing="1.0" fill="#9FB1C5">PURE-RUST #![forbid(unsafe_code)] · XONOXITRON SUITE</text>
+</svg>

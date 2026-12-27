@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" width="1200" height="440" role="img" aria-label="CAISSON Measured Release Benchmarks and Linearity Telemetry">
+  <defs>
+    <clipPath id="benchClipL">
+      <rect x="0.5" y="0.5" width="1199" height="439" rx="14"/>
+    </clipPath>
+    <pattern id="benchDotL" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="0.65" fill="#0B1117" fill-opacity="0.08"/>
+    </pattern>
+  </defs>
+
+  <g clip-path="url(#benchClipL)">
+    <rect x="0" y="0" width="1200" height="440" fill="#FFFFFF"/>
+    <rect x="0" y="58" width="1200" height="382" fill="url(#benchDotL)"/>
+    
+
+    <!-- HEADER BAR (y=0..58) -->
+    <rect x="0" y="0" width="1200" height="58" fill="#F6F8FA"/>
+    <line x1="0" y1="58" x2="1200" y2="58" stroke="#D0D7DE" stroke-width="1"/>
+  <g transform="translate(44.00, 29.00) scale(0.09200)">
+    <!-- Pressurized Caisson Chamber Octagon -->
+    <polygon points="-116.00,-166.00 116.00,-166.00 166.00,-116.00 166.00,116.00 116.00,166.00 -116.00,166.00 -166.00,116.00 -166.00,-116.00" fill="#F6F8FA" stroke="#ABB8C6" stroke-width="4.5" stroke-linejoin="round"/>
+    <polygon points="-102.00,-144.00 102.00,-144.00 144.00,-102.00 144.00,102.00 102.00,144.00 -102.00,144.00 -144.00,102.00 -144.00,-102.00" fill="#FFFFFF" stroke="#D0D7DE" stroke-width="2.2" stroke-linejoin="round"/>
+    
+
+    <!-- Dual-Lineage LangSec Prism Channels converging into central verification plane -->
+    <!-- Left Lineage (FTLC-WASI / Copper-Brick) -->
+    <polygon points="-136,-54 -84,-54 -62,0 -84,54 -136,54 -114,0" fill="#C2410C" fill-opacity="0.16" stroke="#C2410C" stroke-width="3.2" stroke-linejoin="round"/>
+    <path d="M -126 -24 L -94 -24 L -82 0 L -94 24 L -126 24" fill="none" stroke="#C2410C" stroke-width="3.0" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Right Lineage (Clang-WASI / LangSec Cyan) -->
+    <polygon points="136,-54 84,-54 62,0 84,54 136,54 114,0" fill="#0E7490" fill-opacity="0.14" stroke="#0E7490" stroke-width="3.2" stroke-linejoin="round"/>
+    <path d="M 126 -24 L 94 -24 L 82 0 L 94 24 L 126 24" fill="none" stroke="#0E7490" stroke-width="3.0" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Split-Plane Central Verification Axis -->
+    <line x1="0" y1="-138" x2="0" y2="-92" stroke="#B45309" stroke-width="3.5" stroke-linecap="round"/>
+    <line x1="0" y1="92" x2="0" y2="138" stroke="#047857" stroke-width="3.5" stroke-linecap="round"/>
+
+    <!-- Wasm Hexagon Lock Core -->
+    <polygon points="0.00,-86.00 74.48,-43.00 74.48,43.00 0.00,86.00 -74.48,43.00 -74.48,-43.00" fill="#FFFFFF"/>
+    <path d="M 0.00 -86.00 L -74.48 -43.00 L -74.48 43.00 L 0.00 86.00" fill="none" stroke="#C2410C" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 0.00 -86.00 L 74.48 -43.00 L 74.48 43.00 L 0.00 86.00" fill="none" stroke="#0E7490" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <polygon points="0.00,-66.00 57.16,-33.00 57.16,33.00 0.00,66.00 -57.16,33.00 -57.16,-33.00" fill="none" stroke="#ABB8C6" stroke-width="2.0" stroke-linejoin="round"/>
+
+    <!-- Top & Bottom Hexagon Seal Nodes -->
+    <polygon points="0,-95 9,-86 0,-77 -9,-86" fill="#B45309"/>
+    <polygon points="0,77 9,86 0,95 -9,86" fill="#047857"/>
+
+    <!-- Central Certified Lock / Zero-Import Transducer Core -->
+    <path d="M -21 -8 L -21 -22 A 21 21 0 0 1 21 -22 L 21 -8" fill="none" stroke="#0B1117" stroke-width="7.5" stroke-linecap="round"/>
+    <rect x="-32" y="-9" width="64" height="48" rx="9" fill="#F6F8FA" stroke="#0B1117" stroke-width="4.5"/>
+    <circle cx="0" cy="11" r="8.5" fill="#047857"/>
+    <path d="M -3.5 17 L 3.5 17 L 5.5 29 L -5.5 29 Z" fill="#047857"/>
+  </g>
+    <text x="72" y="33.5" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="12.5" font-weight="700" letter-spacing="1.6" fill="#0B1117">MEASURED RELEASE TELEMETRY</text>
+    <line x1="330" y1="21" x2="330" y2="37" stroke="#ABB8C6" stroke-width="1"/>
+    <text x="344" y="33.5" font-family="'Inter','SF Pro Display',-apple-system,BlinkMacSystemFont,'Segoe UI','Nimbus Sans','Helvetica Neue','Liberation Sans','Noto Sans',sans-serif" font-size="12.5" font-weight="500" fill="#425265">linux/x86_64 · --release · caisson bench --iterations 100</text>
+
+    <rect x="938" y="16" width="238" height="26" rx="5" fill="#EAEFF4" stroke="#047857" stroke-opacity="0.55" stroke-width="1"/>
+    <circle cx="953" cy="29" r="3.5" fill="#047857"/>
+    <text x="965" y="33" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.5" font-weight="700" fill="#047857">152 ms DEMO · 276/276 PASS</text>
+
+    <!-- TOP ROW: 4 MEASURED LATENCY CARDS (y=72..182) -->
+    <rect x="24" y="72" width="276" height="110" rx="9" fill="#F6F8FA" stroke="#D0D7DE" stroke-width="1"/>
+    <rect x="24" y="72" width="276" height="3.5" rx="2" fill="#C2410C"/>
+    <text x="42" y="97" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.2" font-weight="700" letter-spacing="1.0" fill="#57687B">WASMI .bee TLS GUARD</text>
+    <text x="42" y="134" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="30" font-weight="700" fill="#C2410C">6.55 us</text>
+    <text x="282" y="130" text-anchor="end" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.0" font-weight="600" fill="#57687B">p50</text>
+    <text x="42" y="155" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.2" font-weight="600" fill="#0B1117">p95: 6.66 us · 243 fuel</text>
+    <text x="42" y="171" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="9.8" fill="#425265">150,680 ops/sec · Fresh Store</text>
+    <rect x="316" y="72" width="276" height="110" rx="9" fill="#F6F8FA" stroke="#D0D7DE" stroke-width="1"/>
+    <rect x="316" y="72" width="276" height="3.5" rx="2" fill="#0E7490"/>
+    <text x="334" y="97" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.2" font-weight="700" letter-spacing="1.0" fill="#57687B">WASMPARSER MVP GATE</text>
+    <text x="334" y="134" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="30" font-weight="700" fill="#0E7490">15.48 us</text>
+    <text x="574" y="130" text-anchor="end" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.0" font-weight="600" fill="#57687B">p50</text>
+    <text x="334" y="155" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.2" font-weight="600" fill="#0B1117">p95: 27.74 us · 0 WASI</text>
+    <text x="334" y="171" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="9.8" fill="#425265">60,027 ops/sec · 5 Rules PASS</text>
+    <rect x="608" y="72" width="276" height="110" rx="9" fill="#F6F8FA" stroke="#D0D7DE" stroke-width="1"/>
+    <rect x="608" y="72" width="276" height="3.5" rx="2" fill="#047857"/>
+    <text x="626" y="97" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.2" font-weight="700" letter-spacing="1.0" fill="#57687B">WASMI C7 DECLASSIFIER</text>
+    <text x="626" y="134" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="30" font-weight="700" fill="#047857">15.70 us</text>
+    <text x="866" y="130" text-anchor="end" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.0" font-weight="600" fill="#57687B">p50</text>
+    <text x="626" y="155" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.2" font-weight="600" fill="#0B1117">p95: 18.79 us · 8,274 fuel</text>
+    <text x="626" y="171" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="9.8" fill="#425265">49,642 ops/sec · 0 Imports JCS</text>
+    <rect x="900" y="72" width="276" height="110" rx="9" fill="#F6F8FA" stroke="#D0D7DE" stroke-width="1"/>
+    <rect x="900" y="72" width="276" height="3.5" rx="2" fill="#B45309"/>
+    <text x="918" y="97" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.2" font-weight="700" letter-spacing="1.0" fill="#57687B">CSN COMPILE + DUAL EMIT</text>
+    <text x="918" y="134" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="30" font-weight="700" fill="#B45309">275.94 us</text>
+    <text x="1158" y="130" text-anchor="end" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.0" font-weight="600" fill="#57687B">p50</text>
+    <text x="918" y="155" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.2" font-weight="600" fill="#0B1117">p95: 298.52 us · 702 B</text>
+    <text x="918" y="171" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="9.8" fill="#425265">3,473 ops/sec · 435x &lt; 120ms SLO</text>
+
+    <!-- BOTTOM LEFT: 1..16 KiB ADVERSARIAL LINEARITY BAR CHART (x=24..756, y=198..420) -->
+    <rect x="24" y="198" width="732" height="222" rx="9" fill="#F6F8FA" stroke="#D0D7DE" stroke-width="1"/>
+    <text x="44" y="224" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="11.2" font-weight="700" letter-spacing="1.2" fill="#0B1117">ADVERSARIAL LINEARITY (1 KiB..16 KiB)</text>
+    <text x="736" y="224" text-anchor="end" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.2" font-weight="700" fill="#C2410C">SLO CEILING: Fuel(2N)/Fuel(N) &lt;= 2.20x</text>
+    <line x1="44" y1="236" x2="736" y2="236" stroke="#D0D7DE" stroke-width="1"/>
+
+    <!-- Vertical gridlines & axis labels -->
+    <line x1="212.0" y1="252" x2="212.0" y2="392" stroke="#D0D7DE" stroke-width="1"/>
+    <text x="212.0" y="408" text-anchor="middle" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="9.8" fill="#57687B">0.0x</text>
+    <line x1="296.0" y1="252" x2="296.0" y2="392" stroke="#D0D7DE" stroke-width="1"/>
+    <text x="296.0" y="408" text-anchor="middle" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="9.8" fill="#57687B">0.5x</text>
+    <line x1="380.0" y1="252" x2="380.0" y2="392" stroke="#D0D7DE" stroke-width="1"/>
+    <text x="380.0" y="408" text-anchor="middle" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="9.8" fill="#57687B">1.0x</text>
+    <line x1="464.0" y1="252" x2="464.0" y2="392" stroke="#D0D7DE" stroke-width="1"/>
+    <text x="464.0" y="408" text-anchor="middle" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="9.8" fill="#57687B">1.5x</text>
+    <line x1="548.0" y1="252" x2="548.0" y2="392" stroke="#D0D7DE" stroke-width="1"/>
+    <text x="548.0" y="408" text-anchor="middle" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="9.8" fill="#57687B">2.0x</text>
+    <line x1="632.0" y1="252" x2="632.0" y2="392" stroke="#D0D7DE" stroke-width="1"/>
+    <text x="632.0" y="408" text-anchor="middle" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="9.8" fill="#57687B">2.5x</text>
+
+    <!-- Measured Linearity Bars -->
+    <text x="198" y="284" text-anchor="end" font-family="'Inter','SF Pro Display',-apple-system,BlinkMacSystemFont,'Segoe UI','Nimbus Sans','Helvetica Neue','Liberation Sans','Noto Sans',sans-serif" font-size="12.2" font-weight="600" fill="#0B1117">TLS ClientHello (.bee)</text>
+    <rect x="212.0" y="268" width="420.0" height="24" rx="5" fill="#E4EAF0"/>
+    <rect x="212.0" y="268" width="168.0" height="24" rx="5" fill="#047857"/>
+    <text x="646" y="280" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="12.2" font-weight="700" fill="#047857">1.000x</text>
+    <text x="646" y="292" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="9.2" fill="#57687B">247 fuel</text>
+    <text x="198" y="325" text-anchor="end" font-family="'Inter','SF Pro Display',-apple-system,BlinkMacSystemFont,'Segoe UI','Nimbus Sans','Helvetica Neue','Liberation Sans','Noto Sans',sans-serif" font-size="12.2" font-weight="600" fill="#0B1117">MCP GitHub C7 (JCS)</text>
+    <rect x="212.0" y="309" width="420.0" height="24" rx="5" fill="#E4EAF0"/>
+    <rect x="212.0" y="309" width="251.3" height="24" rx="5" fill="#0E7490"/>
+    <text x="646" y="321" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="12.2" font-weight="700" fill="#0E7490">1.496x</text>
+    <text x="646" y="333" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="9.2" fill="#57687B">38,459 fuel</text>
+    <text x="198" y="366" text-anchor="end" font-family="'Inter','SF Pro Display',-apple-system,BlinkMacSystemFont,'Segoe UI','Nimbus Sans','Helvetica Neue','Liberation Sans','Noto Sans',sans-serif" font-size="12.2" font-weight="600" fill="#0B1117">HTTP/1.1 Smuggling</text>
+    <rect x="212.0" y="350" width="420.0" height="24" rx="5" fill="#E4EAF0"/>
+    <rect x="212.0" y="350" width="333.5" height="24" rx="5" fill="#B45309"/>
+    <text x="646" y="362" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="12.2" font-weight="700" fill="#B45309">1.985x</text>
+    <text x="646" y="374" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="9.2" fill="#57687B">48,623 fuel</text>
+
+    <!-- 2.20x Hard Ceiling Line drawn OVER bars -->
+    <line x1="581.6" y1="252" x2="581.6" y2="394" stroke="#C2410C" stroke-width="2.0" stroke-dasharray="5 4"/>
+    <rect x="543.6" y="242" width="76" height="16" rx="3" fill="#C2410C"/>
+    <text x="581.6" y="253" text-anchor="middle" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="9.0" font-weight="700" fill="#FFFFFF">MAX 2.20x</text>
+
+    <!-- BOTTOM RIGHT: HARD RESOURCE & ADVERSARIAL CEILINGS (x=772..1176, y=198..420) -->
+    <rect x="772" y="198" width="404" height="222" rx="9" fill="#F6F8FA" stroke="#D0D7DE" stroke-width="1"/>
+    <text x="792" y="224" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="11.2" font-weight="700" letter-spacing="1.2" fill="#0B1117">FOUNDRY BUDGETS &amp; SLOs</text>
+    <text x="1156" y="224" text-anchor="end" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.2" font-weight="700" fill="#047857">ALL GATES PASS</text>
+
+    <line x1="792" y1="246" x2="1156" y2="246" stroke="#D0D7DE" stroke-width="1"/>
+    <text x="792" y="265" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.2" font-weight="600" fill="#57687B">Compiled .wasm</text>
+    <text x="1084" y="265" text-anchor="end" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.8" font-weight="700" fill="#0B1117">702 B / 64 KiB</text>
+    <rect x="1094" y="252" width="62" height="19" rx="4" fill="#EAEFF4" stroke="#047857" stroke-opacity="0.55" stroke-width="1"/>
+    <text x="1125" y="265" text-anchor="middle" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="9.2" font-weight="700" fill="#047857">1.1%</text>
+    <line x1="792" y1="278" x2="1156" y2="278" stroke="#D0D7DE" stroke-width="1"/>
+    <text x="792" y="297" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.2" font-weight="600" fill="#57687B">Static Stack DAG</text>
+    <text x="1084" y="297" text-anchor="end" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.8" font-weight="700" fill="#0B1117">384 B / 16 KiB</text>
+    <rect x="1094" y="284" width="62" height="19" rx="4" fill="#EAEFF4" stroke="#047857" stroke-opacity="0.55" stroke-width="1"/>
+    <text x="1125" y="297" text-anchor="middle" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="9.2" font-weight="700" fill="#047857">2.3%</text>
+    <line x1="792" y1="310" x2="1156" y2="310" stroke="#D0D7DE" stroke-width="1"/>
+    <text x="792" y="329" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.2" font-weight="600" fill="#57687B">Linear Memory</text>
+    <text x="1084" y="329" text-anchor="end" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.8" font-weight="700" fill="#0B1117">64 KiB / 1 MiB</text>
+    <rect x="1094" y="316" width="62" height="19" rx="4" fill="#EAEFF4" stroke="#0E7490" stroke-opacity="0.55" stroke-width="1"/>
+    <text x="1125" y="329" text-anchor="middle" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="9.2" font-weight="700" fill="#0E7490">6.3%</text>
+    <line x1="792" y1="342" x2="1156" y2="342" stroke="#D0D7DE" stroke-width="1"/>
+    <text x="792" y="361" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.2" font-weight="600" fill="#57687B">Full Demo (3 Stages)</text>
+    <text x="1084" y="361" text-anchor="end" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.8" font-weight="700" fill="#0B1117">152 ms E2E</text>
+    <rect x="1094" y="348" width="62" height="19" rx="4" fill="#EAEFF4" stroke="#B45309" stroke-opacity="0.55" stroke-width="1"/>
+    <text x="1125" y="361" text-anchor="middle" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="9.2" font-weight="700" fill="#B45309">PASS</text>
+    <line x1="792" y1="374" x2="1156" y2="374" stroke="#D0D7DE" stroke-width="1"/>
+    <text x="792" y="393" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.2" font-weight="600" fill="#57687B">Benign + PoV Gates</text>
+    <text x="1084" y="393" text-anchor="end" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.8" font-weight="700" fill="#0B1117">20k Benign · 200 PoV</text>
+    <rect x="1094" y="380" width="62" height="19" rx="4" fill="#EAEFF4" stroke="#C2410C" stroke-opacity="0.55" stroke-width="1"/>
+    <text x="1125" y="393" text-anchor="middle" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="9.2" font-weight="700" fill="#C2410C">0.0% div</text>
+  </g>
+
+  <!-- Crisp continuous outer card border drawn LAST -->
+  <rect x="0.5" y="0.5" width="1199" height="439" rx="14" fill="none" stroke="#D0D7DE" stroke-width="1.2"/>
+</svg>

@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-27
+
+### Added (Enterprise Brand Identity, Adaptive Vector SVG Suite & SEO/SEM Polish)
+
+- **Official `CAISSON` Visual Brand Palette & 8 Bespoke Vector SVGs (`assets/`):**
+  - Codified CAISSON's WCAG 2.1 AA/AAA Dark (`#0B1117` Deep Obsidian, `#131C26` Chamber Slate, `#1F2D3D` Grid Hairline) & Light (`#FFFFFF` Crisp Porcelain, `#F6F8FA` Technical Mist, `#D0D7DE` Hairline) color system anchored by Copper-Brick (`#E05A2B` / `#C2410C`), Molten Forge Amber (`#F59E0B` / `#B45309`), LangSec Wasm Cyan (`#22D3EE` / `#0E7490`), and Certified Emerald (`#10B981` / `#047857`) with zero external font fetches.
+  - Added 8 regular-file, XML-validated vector SVGs in `assets/`: `caisson-logo.svg` (`512x512` pressurized Caisson chamber + dual-lineage LangSec prism + Wasm hexagon lock), `caisson-banner-{dark,light}.svg` (`1280x360` adaptive GitHub hero banners with 5 measured KPI pills), `caisson-arch-{dark,light}.svg` (`1200x520` Split-Plane Dual-Lineage schematic), `caisson-benchmarks-{dark,light}.svg` (`1200x440` `--release` latency KPIs & `1..16 KiB` linearity bar chart), and `caisson-social-preview.svg` (`1280x640` 2:1 OpenGraph preview).
+- **Brand, Visual System & SEO/SEM Playbook (`docs/BRAND_AND_SEO.md`):**
+  - Documented official brand thesis, full Dark/Light hex/RGB/WCAG contrast ratio table, `shields.io` badge hex mapping, offline typography rules, 8-SVG asset inventory with `<picture>` snippets, 7 high-intent SEO/SEM keyword clusters (LangSec, WASI/Wasm security, Envoy Proxy-Wasm, FTLC, AI agent prompt-injection declassifiers, EU CRA 2027, FROST quorum, SLSA), exact GitHub description & 20 topics rationale, and verified headline proof points.
+
+### Changed
+
+- **Adaptive `README.md` Hero, Architecture & Benchmarks:**
+  - Upgraded `README.md` to `xonoxitron`'s flagship `<picture>` adaptive dark/light hero banner, palette-matched `flat-square` status/safety/version badges (`#E05A2B`, `#22D3EE`, `#10B981`, `#0B1117`), embedded adaptive Split-Plane Architecture and Release Telemetry benchmark SVGs, linked `docs/BRAND_AND_SEO.md` and `llms.txt`, and tightened SEO/SEM phrasing with zero `U+2014` em-dashes.
+- **Version Sync (`0.1.0 -> 0.1.1`) & Dynamic CLI Version Assertions:**
+  - Bumped all 7 internal workspace crates (`Cargo.toml`, `Cargo.lock` with zero external dependency changes), `Dockerfile` OCI version label, `ARCHITECTURE.md`, and `llms.txt` to `v0.1.1`.
+  - Updated `crates/caisson-cli/tests/cli_e2e.rs` `--version` and `doctor --json` version assertions to bind dynamically to `env!("CARGO_PKG_VERSION")`.
+
 ## [0.1.0] - 2026-12-27
 
 ### Added (Initial Production-Grade Split-Plane Dual-Lineage Foundry Release)

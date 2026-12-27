@@ -76,7 +76,8 @@ fn cli_version_and_help_list_all_11_subcommands() {
     let ver = run_caisson(&["--version"]);
     assert_ok(&ver, "--version");
     let ver_str = String::from_utf8_lossy(&ver.stdout);
-    assert!(ver_str.contains("caisson 0.1.0"), "got `{ver_str}`");
+    let expected_ver = format!("caisson {}", env!("CARGO_PKG_VERSION"));
+    assert!(ver_str.contains(&expected_ver), "got `{ver_str}`");
 
     let help = run_caisson(&["--help"]);
     assert_ok(&help, "--help");
@@ -104,7 +105,7 @@ fn cli_doctor_json_reports_ready_schema() {
     assert_ok(&out, "doctor --json");
     let v = parse_stdout_json(&out);
     assert_eq!(v["schema"], "caisson.doctor.report/v1");
-    assert_eq!(v["version"], "0.1.0");
+    assert_eq!(v["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(v["status"], "ready");
     assert_eq!(v["pure_rust_wasm_ready"], true);
     assert_eq!(v["no_std_intentseal_ready"], true);

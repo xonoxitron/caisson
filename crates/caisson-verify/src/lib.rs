@@ -1,6 +1,6 @@
 //! # `caisson-verify`
 //!
-//! Plane-B Dual-Lineage & Formal Verifier for `CAISSON v0.1.0`:
+//! Plane-B Dual-Lineage & Formal Verifier for `CAISSON v0.1.1`:
 //! - [`wasm_gate`]: Pure-Rust `wasmparser` pure-MVP & import-allowlist bytecode gate
 //!   (`CAISSON-WASM-001`..`CAISSON-WASM-005`)
 //! - [`runtime`]: Stateless fuel-metered deterministic pure-Rust `wasmi` executor

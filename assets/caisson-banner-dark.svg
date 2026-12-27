@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360" role="img" aria-label="CAISSON: Split-Plane Dual-Lineage LangSec Foundry">
+  <defs>
+    <clipPath id="bannerClipD">
+      <rect x="0.5" y="0.5" width="1279" height="359" rx="14"/>
+    </clipPath>
+    <clipPath id="emblemBayClipD">
+      <rect x="0" y="0" width="272" height="280"/>
+    </clipPath>
+    <pattern id="dotGridD" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="12" cy="12" r="0.7" fill="#F0F6FC" fill-opacity="0.08"/>
+    </pattern>
+    <linearGradient id="accentRuleD" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#E05A2B"/>
+      <stop offset="52%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#22D3EE"/>
+    </linearGradient>
+    <radialGradient id="emblemGlowD" cx="50%" cy="50%" r="52%">
+      <stop offset="0%" stop-color="#E05A2B" stop-opacity="0.14"/>
+      <stop offset="65%" stop-color="#22D3EE" stop-opacity="0.05"/>
+      <stop offset="100%" stop-color="#22D3EE" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <g clip-path="url(#bannerClipD)">
+    <!-- Canvas surface-0 + architectural dot-matrix grid -->
+    <rect x="0" y="0" width="1280" height="360" fill="#0B1117"/>
+    <rect x="0" y="0" width="1280" height="280" fill="url(#dotGridD)"/>
+    <line x1="16" y1="1.5" x2="1264" y2="1.5" stroke="#F0F6FC" stroke-opacity="0.08" stroke-width="1"/>
+
+    <!-- Subtle instrument fiducial marks -->
+    <path d="M 18 18 L 26 18 M 22 14 L 22 22 M 1254 18 L 1262 18 M 1258 14 L 1258 22 M 18 262 L 26 262 M 22 258 L 22 266 M 1254 262 L 1262 262 M 1258 258 L 1258 266" fill="none" stroke="#31455C" stroke-width="1" stroke-opacity="0.60"/>
+
+    <!-- ZONE 1: Left Caisson Chamber Emblem Bay (x=0..272, y=0..280) -->
+    <g clip-path="url(#emblemBayClipD)">
+      <circle cx="136" cy="140" r="120" fill="url(#emblemGlowD)"/>
+      <circle cx="136" cy="140" r="108" fill="none" stroke="#1F2D3D" stroke-width="0.9"/>
+      <path d="M242.36 158.75L248.27 159.80 M237.49 176.94L243.12 178.99 M229.53 194.00L234.73 197.00 M218.73 209.42L223.33 213.28 M205.42 222.73L209.28 227.33 M190.00 233.53L193.00 238.73 M172.94 241.49L174.99 247.12 M154.75 246.36L155.80 252.27 M117.25 246.36L116.20 252.27 M99.06 241.49L97.01 247.12 M82.00 233.53L79.00 238.73 M66.58 222.73L62.72 227.33 M53.27 209.42L48.67 213.28 M42.47 194.00L37.27 197.00 M34.51 176.94L28.88 178.99 M29.64 158.75L23.73 159.80 M29.64 121.25L23.73 120.20 M34.51 103.06L28.88 101.01 M42.47 86.00L37.27 83.00 M53.27 70.58L48.67 66.72 M66.58 57.27L62.72 52.67 M82.00 46.47L79.00 41.27 M99.06 38.51L97.01 32.88 M117.25 33.64L116.20 27.73 M154.75 33.64L155.80 27.73 M172.94 38.51L174.99 32.88 M190.00 46.47L193.00 41.27 M205.42 57.27L209.28 52.67 M218.73 70.58L223.33 66.72 M229.53 86.00L234.73 83.00 M237.49 103.06L243.12 101.01 M242.36 121.25L248.27 120.20" fill="none" stroke="#31455C" stroke-width="0.9" stroke-opacity="0.55"/>
+  <g transform="translate(136.00, 140.00) scale(0.49000)">
+    <!-- Pressurized Caisson Chamber Octagon -->
+    <polygon points="-116.00,-166.00 116.00,-166.00 166.00,-116.00 166.00,116.00 116.00,166.00 -116.00,166.00 -166.00,116.00 -166.00,-116.00" fill="#131C26" stroke="#31455C" stroke-width="4.5" stroke-linejoin="round"/>
+    <polygon points="-102.00,-144.00 102.00,-144.00 144.00,-102.00 144.00,102.00 102.00,144.00 -102.00,144.00 -144.00,102.00 -144.00,-102.00" fill="#0D151D" stroke="#1F2D3D" stroke-width="2.2" stroke-linejoin="round"/>
+    
+    <!-- Chamber pressure bolts -->
+    <circle cx="-116" cy="-116" r="6.5" fill="#0B1117" stroke="#F59E0B" stroke-width="2.4"/>
+    <circle cx="116" cy="-116" r="6.5" fill="#0B1117" stroke="#F59E0B" stroke-width="2.4"/>
+    <circle cx="-116" cy="116" r="6.5" fill="#0B1117" stroke="#F59E0B" stroke-width="2.4"/>
+    <circle cx="116" cy="116" r="6.5" fill="#0B1117" stroke="#F59E0B" stroke-width="2.4"/>
+    <!-- Left & right pressurized side clamps -->
+    <rect x="-176" y="-26" width="14" height="52" rx="3" fill="#E05A2B"/>
+    <rect x="162" y="-26" width="14" height="52" rx="3" fill="#22D3EE"/>
+    <!-- Top & bottom structural pressure flanges -->
+    <rect x="-44" y="-176" width="88" height="14" rx="3" fill="#1A2533" stroke="#31455C" stroke-width="2.2"/>
+    <rect x="-44" y="162" width="88" height="14" rx="3" fill="#1A2533" stroke="#31455C" stroke-width="2.2"/>
+    <rect x="-18" y="-173" width="36" height="8" rx="2" fill="#F59E0B"/>
+    <rect x="-18" y="165" width="36" height="8" rx="2" fill="#10B981"/>
+
+    <!-- Dual-Lineage LangSec Prism Channels converging into central verification plane -->
+    <!-- Left Lineage (FTLC-WASI / Copper-Brick) -->
+    <polygon points="-136,-54 -84,-54 -62,0 -84,54 -136,54 -114,0" fill="#E05A2B" fill-opacity="0.16" stroke="#E05A2B" stroke-width="3.2" stroke-linejoin="round"/>
+    <path d="M -126 -24 L -94 -24 L -82 0 L -94 24 L -126 24" fill="none" stroke="#E05A2B" stroke-width="3.0" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Right Lineage (Clang-WASI / LangSec Cyan) -->
+    <polygon points="136,-54 84,-54 62,0 84,54 136,54 114,0" fill="#22D3EE" fill-opacity="0.14" stroke="#22D3EE" stroke-width="3.2" stroke-linejoin="round"/>
+    <path d="M 126 -24 L 94 -24 L 82 0 L 94 24 L 126 24" fill="none" stroke="#22D3EE" stroke-width="3.0" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Split-Plane Central Verification Axis -->
+    <line x1="0" y1="-138" x2="0" y2="-92" stroke="#F59E0B" stroke-width="3.5" stroke-linecap="round"/>
+    <line x1="0" y1="92" x2="0" y2="138" stroke="#10B981" stroke-width="3.5" stroke-linecap="round"/>
+
+    <!-- Wasm Hexagon Lock Core -->
+    <polygon points="0.00,-86.00 74.48,-43.00 74.48,43.00 0.00,86.00 -74.48,43.00 -74.48,-43.00" fill="#0B1117"/>
+    <path d="M 0.00 -86.00 L -74.48 -43.00 L -74.48 43.00 L 0.00 86.00" fill="none" stroke="#E05A2B" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M 0.00 -86.00 L 74.48 -43.00 L 74.48 43.00 L 0.00 86.00" fill="none" stroke="#22D3EE" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <polygon points="0.00,-66.00 57.16,-33.00 57.16,33.00 0.00,66.00 -57.16,33.00 -57.16,-33.00" fill="none" stroke="#31455C" stroke-width="2.0" stroke-linejoin="round"/>
+
+    <!-- Top & Bottom Hexagon Seal Nodes -->
+    <polygon points="0,-95 9,-86 0,-77 -9,-86" fill="#F59E0B"/>
+    <polygon points="0,77 9,86 0,95 -9,86" fill="#10B981"/>
+
+    <!-- Central Certified Lock / Zero-Import Transducer Core -->
+    <path d="M -21 -8 L -21 -22 A 21 21 0 0 1 21 -22 L 21 -8" fill="none" stroke="#F0F6FC" stroke-width="7.5" stroke-linecap="round"/>
+    <rect x="-32" y="-9" width="64" height="48" rx="9" fill="#131C26" stroke="#F0F6FC" stroke-width="4.5"/>
+    <circle cx="0" cy="11" r="8.5" fill="#10B981"/>
+    <path d="M -3.5 17 L 3.5 17 L 5.5 29 L -5.5 29 Z" fill="#10B981"/>
+  </g>
+    </g>
+    <line x1="272" y1="30" x2="272" y2="250" stroke="#1F2D3D" stroke-width="1"/>
+
+    <!-- ZONE 2: Center Editorial Column (x=296..870) -->
+    <circle cx="302" cy="60" r="6" fill="#10B981" fill-opacity="0.20"/>
+    <circle cx="302" cy="60" r="3.2" fill="#10B981"/>
+    <text x="316" y="64" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="11.5" font-weight="700" letter-spacing="2.0" fill="#7A8FA6">SPLIT-PLANE DUAL-LINEAGE LANGSEC FOUNDRY</text>
+
+    <text x="295" y="144" font-family="'Inter','SF Pro Display',-apple-system,BlinkMacSystemFont,'Segoe UI','Nimbus Sans','Helvetica Neue','Liberation Sans','Noto Sans',sans-serif" font-size="74" font-weight="800" letter-spacing="8" fill="#F0F6FC">CAISSON</text>
+
+    <!-- Precision Foundry Accent Rule -->
+    <rect x="298" y="160" width="496" height="3" rx="1.5" fill="url(#accentRuleD)"/>
+
+    <text x="298" y="198" font-family="'Inter','SF Pro Display',-apple-system,BlinkMacSystemFont,'Segoe UI','Nimbus Sans','Helvetica Neue','Liberation Sans','Noto Sans',sans-serif" font-size="19.5" font-weight="600" fill="#F0F6FC">Compiler-verified Wasm MVP guards &amp; C7 declassifiers.</text>
+
+    <text x="298" y="232" font-family="'Inter','SF Pro Display',-apple-system,BlinkMacSystemFont,'Segoe UI','Nimbus Sans','Helvetica Neue','Liberation Sans','Noto Sans',sans-serif" font-size="12.5" font-weight="400" fill="#9FB1C5">Pure-Rust Safe TCB · Jailed FTLC + Clang-WASI · Zero Runtime LLMs · 100% Deterministic</text>
+
+    <!-- ZONE 3: Right Swiss Telemetry Bay (x=892..1280) -->
+    <line x1="892" y1="30" x2="892" y2="250" stroke="#1F2D3D" stroke-width="1"/>
+
+    <text x="920" y="64" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.5" font-weight="700" letter-spacing="1.6" fill="#7A8FA6">RELEASE</text>
+
+    <rect x="1086" y="47" width="158" height="25" rx="5" fill="#1A2533" stroke="#31455C" stroke-width="1"/>
+    <text x="1165" y="63.5" text-anchor="middle" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="11" font-weight="700" fill="#F0F6FC">v0.1.1 · APACHE-2.0</text>
+
+    <!-- Tabular spec rows -->
+    <line x1="920" y1="90" x2="1244" y2="90" stroke="#1F2D3D" stroke-width="1"/>
+    <text x="920" y="119" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.5" font-weight="700" letter-spacing="1.4" fill="#7A8FA6">PLANE A</text>
+    <text x="1244" y="119" text-anchor="end" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="12.2" font-weight="700" fill="#E05A2B">Jailed FTLC + 4 Plugins</text>
+
+    <line x1="920" y1="140" x2="1244" y2="140" stroke="#1F2D3D" stroke-width="1"/>
+    <text x="920" y="169" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.5" font-weight="700" letter-spacing="1.4" fill="#7A8FA6">PLANE B</text>
+    <text x="1244" y="169" text-anchor="end" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="12.2" font-weight="700" fill="#22D3EE">wasmparser + wasmi TCB</text>
+
+    <line x1="920" y1="190" x2="1244" y2="190" stroke="#1F2D3D" stroke-width="1"/>
+    <text x="920" y="219" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.5" font-weight="700" letter-spacing="1.4" fill="#7A8FA6">OUTPUTS</text>
+    <text x="1244" y="219" text-anchor="end" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="12.2" font-weight="700" fill="#10B981">.bee Shields · C7 WASI</text>
+    <line x1="920" y1="240" x2="1244" y2="240" stroke="#1F2D3D" stroke-width="1"/>
+
+    <!-- DOCKED MEASURED KPI RAIL (y=280..360) -->
+    <rect x="0" y="280" width="1280" height="80" fill="#131C26"/>
+    <line x1="0" y1="280" x2="1280" y2="280" stroke="#1F2D3D" stroke-width="1"/>
+
+    <g>
+      <rect x="36" y="301" width="228" height="38" rx="7" fill="#1A2533" stroke="#1F2D3D" stroke-width="1"/>
+      <circle cx="88" cy="320" r="4.2" fill="#E05A2B"/>
+      <text x="102" y="324.5" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="12.5" font-weight="700" fill="#F0F6FC">6.55 us wasmi</text>
+      <rect x="281" y="301" width="228" height="38" rx="7" fill="#1A2533" stroke="#1F2D3D" stroke-width="1"/>
+      <circle cx="349" cy="320" r="4.2" fill="#22D3EE"/>
+      <text x="363" y="324.5" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="12.5" font-weight="700" fill="#F0F6FC">0 Imports</text>
+      <rect x="526" y="301" width="228" height="38" rx="7" fill="#1A2533" stroke="#1F2D3D" stroke-width="1"/>
+      <circle cx="566" cy="320" r="4.2" fill="#F59E0B"/>
+      <text x="580" y="324.5" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="12.5" font-weight="700" fill="#F0F6FC">152 ms Full Demo</text>
+      <rect x="771" y="301" width="228" height="38" rx="7" fill="#1A2533" stroke="#1F2D3D" stroke-width="1"/>
+      <circle cx="803" cy="320" r="4.2" fill="#10B981"/>
+      <text x="817" y="324.5" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="12.5" font-weight="700" fill="#F0F6FC">0-Bit Dual-Lineage</text>
+      <rect x="1016" y="301" width="228" height="38" rx="7" fill="#1A2533" stroke="#1F2D3D" stroke-width="1"/>
+      <circle cx="1072" cy="320" r="4.2" fill="#E05A2B"/>
+      <text x="1086" y="324.5" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="12.5" font-weight="700" fill="#F0F6FC">FROST 2-of-3</text>
+    </g>
+  </g>
+
+  <!-- Crisp continuous outer card border drawn LAST -->
+  <rect x="0.5" y="0.5" width="1279" height="359" rx="14" fill="none" stroke="#1F2D3D" stroke-width="1.2"/>
+</svg>
