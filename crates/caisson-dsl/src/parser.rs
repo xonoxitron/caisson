@@ -335,18 +335,20 @@ fn parse_cpp_attr_kv(body: &str, line: u32) -> Result<BTreeMap<String, String>, 
             let mut s = String::new();
             let mut escaped = false;
             while i < bytes.len() {
-                let b = bytes[i];
+                let Some(ch) = body[i..].chars().next() else {
+                    break;
+                };
                 if escaped {
-                    s.push(b as char);
+                    s.push(ch);
                     escaped = false;
-                } else if b == b'\\' {
+                } else if ch == '\\' {
                     escaped = true;
-                } else if b == b'"' {
+                } else if ch == '"' {
                     break;
                 } else {
-                    s.push(b as char);
+                    s.push(ch);
                 }
-                i += 1;
+                i += ch.len_utf8();
             }
             if i >= bytes.len() || bytes[i] != b'"' {
                 return Err(DslError::Parse {
@@ -623,11 +625,11 @@ fn tokenize_csn(source: &str) -> Result<Vec<Token>, DslError> {
                             b'r' => s.push('\r'),
                             b't' => s.push('\t'),
                             other => {
+                                let ch = source[i..].chars().next().unwrap_or(char::from(other));
                                 return Err(DslError::Parse {
                                     line: start_line,
                                     message: format!(
-                                        "unsupported escape sequence `\\{}` in .csn string",
-                                        other as char
+                                        "unsupported escape sequence `\\{ch}` in .csn string"
                                     ),
                                 });
                             }
@@ -717,12 +719,10 @@ fn tokenize_csn(source: &str) -> Result<Vec<Token>, DslError> {
                 });
             }
             other => {
+                let ch = source[i..].chars().next().unwrap_or(char::from(other));
                 return Err(DslError::Parse {
                     line,
-                    message: format!(
-                        "unexpected character `{}` in .csn specification",
-                        other as char
-                    ),
+                    message: format!("unexpected character `{ch}` in .csn specification"),
                 });
             }
         }

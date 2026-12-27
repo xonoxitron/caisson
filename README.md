@@ -238,12 +238,12 @@ Measured directly with `./target/release/caisson bench --iterations 100 --json` 
 |---|---:|---|
 | `intentseal-verify` (`#![no_std]` + `alloc`) | `34 / 34` (`31 / 31` `#![no_std]`) | RFC 8785 JCS (`float_roundtrip`, UTF-16 key order, `MAX_JCS_DEPTH=128`), `IntentSeal/v1` golden vectors `1A-1C` (FROST, Ed25519, multisig), `proptest` fuzzers (`--no-default-features`) |
 | `caisson-protocol` | `55 / 55` | Wire-contract golden vectors (`1A-1C`, `2`, `3`, `4B`, `4D`), `--facts` Kahn DAG / stack / barrier certifier, `.bee` tar bomb/symlink/traversal guards, `CaissonDeclassifierManifest/v1`, `FormalCertificateV1`, `SARIF 2.1.0`, `CycloneDX 1.6`, `EuCraIncidentBundleV1` |
-| `caisson-dsl` | `38 / 38` | `.csn` & `.caisson.cpp` parsing, 8-rule safe-dialect SARIF rejection (`examples/unsafe_rejected/malicious_pointer_and_load.csn`), $O(n)$ regex rejection of backreferences/lookarounds, portable C++23 & dual pure-Wasm MVP emitters |
+| `caisson-dsl` | `40 / 40` | `.csn` & `.caisson.cpp` parsing, 8-rule safe-dialect SARIF rejection (`examples/unsafe_rejected/malicious_pointer_and_load.csn`), UTF-8/delimiter fuzzing, $O(n)$ regex rejection of backreferences/lookarounds, portable C++23 & dual pure-Wasm MVP emitters |
 | `caisson-jail` | `38 / 38` | `ftlc.pin.toml` SHA-256 enforcement & third-party plugin ban, symlink/FIFO/`..`/`/etc/passwd`/`<linux/*>`/(dev, ino) TOCTOU rejection, `.o`/`.a`/`.so` artifact scrubbing, timeout & `RLIMIT_*` validation |
 | `caisson-verify` | `51 / 51` | `wasmparser` MVP/import/`memory.grow`/`start`/global gate, stateless fuel-metered `wasmi` fail-CLOSED `OutOfFuel`, 0-bit dual-lineage parity, `8/8` vacuity killer + decoy auditor, `60..=200` PoV, `>=10,000` benign replay, `<=2.2x` linearity |
 | `caisson-sign` | `32 / 32` | `0o600` Ed25519 key hygiene & small-order key rejection, real RFC 9591 FROST 2-of-3 `IntentSeal/v1` quorum gate (`NO_AI_AUTHORED_SPECS`, off-workstation OOB), `.bee` & C7 offline verifiers, `BuildTrustBundle/v1` DSSE pinning |
 | `caisson-cli` | `26 / 26` | End-to-end live binary tests across all 11 subcommands (`init`, `compile`, `verify`, `forge-bee`, `forge-declassifier`, `verify-bee`, `verify-declassifier`, `doctor`, `demo`, `bench`, `seal`), symlink/macOS-`/tmp` hardening, DSSE pinning, and `BoresightPovSeedV1` |
-| **Total Workspace** | **`274 / 274` PASS** | **`31 / 31` `#![no_std]` PASS · `#![forbid(unsafe_code)]` (7/7 crates) · `0` warnings across `fmt`, `clippy -D warnings`, `rustdoc`** |
+| **Total Workspace** | **`276 / 276` PASS** | **`31 / 31` `#![no_std]` PASS · `#![forbid(unsafe_code)]` (7/7 crates) · `0` warnings across `fmt`, `clippy -D warnings`, `rustdoc`** |
 
 ---
 

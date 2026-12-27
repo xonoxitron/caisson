@@ -389,15 +389,15 @@ pub fn verify_candidate(
     }
 
     // 4. Authenticated benign cohort (>= 10,000 samples)
-    let generated_cohort;
-    let benign_slice: &[Vec<u8>] = match candidate.benign_cohort {
-        Some(slice) => slice,
-        None => {
-            generated_cohort =
-                generate_benign_cohort(candidate.spec, config.benign_samples, config.seed)?;
-            &generated_cohort
-        }
+    let benign_cow: std::borrow::Cow<'_, [Vec<u8>]> = match candidate.benign_cohort {
+        Some(slice) => std::borrow::Cow::Borrowed(slice),
+        None => std::borrow::Cow::Owned(generate_benign_cohort(
+            candidate.spec,
+            config.benign_samples,
+            config.seed,
+        )?),
     };
+    let benign_slice: &[Vec<u8>] = benign_cow.as_ref();
 
     // 5. 8-family vacuity killer
     let benign_probe = benign_slice

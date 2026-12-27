@@ -2527,3 +2527,45 @@ proptest! {
         prop_assert_eq!(rc_bad, 400);
     }
 }
+
+#[test]
+fn dialect_and_parser_never_panic_on_multibyte_utf8_and_reversed_delimiters() {
+    let hostile_inputs = [
+        "int foo\u{00e9}() { return 0; }\n",
+        "void a\u{20ac}() {}\n",
+        "int \u{1f680}() { return 1; }\n",
+        "/* \u{20ac}\u{1f680} */ int bar\u{00e9}() { return 0; }\n",
+        ") ( } { int baz\u{00e9}( { ) }\n",
+        "guard \"\u{20ac}\" { predicate_summary = \"bad\\u{00e9}\" }\n",
+        "int f() { const char* s = \"User-Agent: caf\u{00e9}/\u{20ac}\"; }\n",
+    ];
+    for src in hostile_inputs {
+        let _findings = check_safe_dialect(src);
+        let (_res, sarif) = compile_source_with_sarif(src, "utf8_adversarial.caisson.cpp");
+        assert_eq!(sarif.version, "2.1.0");
+    }
+}
+
+#[test]
+fn caisson_cpp_preserves_multibyte_utf8_without_mojibake() {
+    let src = r#"
+// [[caisson::shield(cve="CVE-2026-41022", target_purl="pkg:deb/debian/openssl@3.0.11", target_symbol="SSL_do_handshake", predicate_summary="Reject résumé € 🚀 payload", max_input_bytes=256, max_fuel=50000)]]
+// [[caisson::barrier]]
+caisson::Verdict inspect_utf8(caisson::Slice<const uint8_t> frame) noexcept {
+    if (frame.size() > 256) return caisson::Verdict::Deny(400);
+    return caisson::Verdict::Allow();
+}
+"#;
+    let spec = parse_caisson_cpp(src).expect("valid caisson.cpp with UTF-8 attribute parses");
+    assert_eq!(spec.predicate_summary, "Reject résumé € 🚀 payload");
+
+    // Quoted strings in safe-dialect findings must also retain exact UTF-8 (no Latin-1 mojibake).
+    let decoy_src = r#"const char* s = "User-Agent: café-€-🚀";"#;
+    let findings = check_safe_dialect(decoy_src);
+    assert!(
+        findings
+            .iter()
+            .any(|f| f.rule_id == RULE_DECOY_MAGIC_LITERAL && f.message.contains("café-€-🚀")),
+        "expected intact UTF-8 in finding message, got {findings:?}"
+    );
+}

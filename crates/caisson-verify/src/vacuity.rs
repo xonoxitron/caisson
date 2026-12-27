@@ -521,10 +521,7 @@ fn eval_tls_clienthello_ref(
     if !drop_header && end > input.len() {
         return false;
     }
-    if !allow_trailing && end != input.len() {
-        return false;
-    }
-    true
+    allow_trailing || end == input.len()
 }
 
 fn eval_http_smuggling_ref(
@@ -591,10 +588,7 @@ fn eval_http_smuggling_ref(
     if !relax_boundary && te_before_cl {
         return false;
     }
-    if !weaken_content && has_mixed_case_te && cl_count > 0 {
-        return false;
-    }
-    true
+    weaken_content || !has_mixed_case_te || cl_count == 0
 }
 
 fn eval_c7_ref(

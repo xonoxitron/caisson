@@ -200,15 +200,20 @@ fn strip_comments_preserving_directives(line: &str, in_block_comment: &mut bool)
             if i + 1 < bytes.len() && bytes[i] == b'*' && bytes[i + 1] == b'/' {
                 *in_block_comment = false;
                 i += 2;
+            } else if let Some(ch) = line[i..].chars().next() {
+                i += ch.len_utf8();
             } else {
-                i += 1;
+                break;
             }
             continue;
         }
 
+        let Some(ch) = line[i..].chars().next() else {
+            break;
+        };
         let b = bytes[i];
         if in_string {
-            out.push(b as char);
+            out.push(ch);
             if escaped {
                 escaped = false;
             } else if b == b'\\' {
@@ -216,7 +221,7 @@ fn strip_comments_preserving_directives(line: &str, in_block_comment: &mut bool)
             } else if b == b'"' {
                 in_string = false;
             }
-            i += 1;
+            i += ch.len_utf8();
             continue;
         }
 
@@ -250,8 +255,8 @@ fn strip_comments_preserving_directives(line: &str, in_block_comment: &mut bool)
             }
         }
 
-        out.push(b as char);
-        i += 1;
+        out.push(ch);
+        i += ch.len_utf8();
     }
 
     out
@@ -892,29 +897,36 @@ fn extract_quoted_strings(line: &str) -> Vec<String> {
     let bytes = line.as_bytes();
     let mut i = 0usize;
     while i < bytes.len() {
+        let Some(ch) = line[i..].chars().next() else {
+            break;
+        };
         if bytes[i] == b'"' {
             i += 1;
             let mut cur = String::new();
             let mut escaped = false;
             while i < bytes.len() {
-                let b = bytes[i];
+                let Some(inner_ch) = line[i..].chars().next() else {
+                    break;
+                };
                 if escaped {
-                    cur.push(b as char);
+                    cur.push(inner_ch);
                     escaped = false;
-                } else if b == b'\\' {
+                } else if inner_ch == '\\' {
                     escaped = true;
-                } else if b == b'"' {
+                } else if inner_ch == '"' {
                     break;
                 } else {
-                    cur.push(b as char);
+                    cur.push(inner_ch);
                 }
-                i += 1;
+                i += inner_ch.len_utf8();
             }
             if i < bytes.len() && bytes[i] == b'"' {
                 result.push(cur);
+                i += 1;
             }
+        } else {
+            i += ch.len_utf8();
         }
-        i += 1;
     }
     result
 }
@@ -1111,8 +1123,10 @@ fn parse_function_def_header(code: &str) -> Option<String> {
     }
     let before_paren = trimmed[..open_paren].trim_end();
     let name_start = before_paren
-        .rfind(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-        .map_or(0, |i| i + 1);
+        .char_indices()
+        .rev()
+        .find(|&(_, c)| !c.is_ascii_alphanumeric() && c != '_')
+        .map_or(0, |(i, c)| i + c.len_utf8());
     let name = &before_paren[name_start..];
     if name.is_empty() || !name.as_bytes()[0].is_ascii_alphabetic() && name.as_bytes()[0] != b'_' {
         return None;

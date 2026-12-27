@@ -843,8 +843,7 @@ mod tests {
         ];
 
         for spec in valid_specs {
-            let staged_root;
-            {
+            let staged_root = {
                 let ws = stage_spec_file(&spec, &StagePolicy::default())
                     .expect("valid example spec must stage");
                 assert!(ws.staged_spec_path().is_file());
@@ -868,8 +867,8 @@ mod tests {
                         & 0o777;
                     assert_eq!(dir_mode, 0o500, "staged spec_dir must be read-only");
                 }
-                staged_root = ws.root_dir().to_path_buf();
-            }
+                ws.root_dir().to_path_buf()
+            };
             assert!(
                 !staged_root.exists(),
                 "ephemeral workspace must be fully removed on drop"
