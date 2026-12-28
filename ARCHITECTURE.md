@@ -156,13 +156,13 @@ CAISSON introduces zero breaking changes to the shared wire contracts and verifi
 | Contract | Exact Schema / Media Type & Domain Sep | Producer -> Consumer |
 |---|---|---|
 | **`IntentSeal/v1`** | `"intentseal/v1"` · `b"intentseal/v1\0"` (`#![no_std]` `intentseal-verify`) | Human Quorum -> `CAISSON`, `IRONFORGE`, `CAPLOCK` |
-| **`BeeShieldManifest` / `.bee`** | `"bulkhead.bee.manifest/v1"` · `b"bulkhead.bee.manifest/v1\0"` · `application/vnd.bulkhead.bee.v1+tar` | `CAISSON` -> `BULKHEAD v0.4.0` (`bulkhead shield verify --capsule --allow-envoy-wasm`) |
-| **`CaissonDeclassifierManifest/v1`** | `"caisson.declassifier.manifest/v1"` · `b"caisson.declassifier.manifest/v1\0"` (`pin_uri: "caisson://declassifier/<id>"`) | `CAISSON` -> `CAPLOCK v0.4.0` & `IRONFORGE v0.4.0` |
+| **`BeeShieldManifest` / `.bee`** | `"bulkhead.bee.manifest/v1"` · `b"bulkhead.bee.manifest/v1\0"` · `application/vnd.bulkhead.bee.v1+tar` | `CAISSON` -> `BULKHEAD v0.5.0` (`bulkhead shield verify --capsule --allow-envoy-wasm`) |
+| **`CaissonDeclassifierManifest/v1`** | `"caisson.declassifier.manifest/v1"` · `b"caisson.declassifier.manifest/v1\0"` (`pin_uri: "caisson://declassifier/<id>"`) | `CAISSON` -> `CAPLOCK v0.5.0` & `IRONFORGE v0.5.0` |
 | **`BuildTrustBundle/v1`** | `_type: "https://in-toto.io/Statement/v1"` · `predicateType: "https://ironforge.dev/BuildTrustBundle/v1"` · DSSE `application/vnd.in-toto+json` | `CAISSON` <-> `IRONFORGE` -> `CAPLOCK` & `BULKHEAD` |
-| **`ProofLockV1` & `FormalCertificateV1`** | `"ironforge.proof.lock/v1"` (`b"ironforge-prooflock/v1\0"`) · `"ironforge.formal-cert/v1"` (`b"ironforge-proof-cert/v1\0"`, `"caisson-dual-lineage-v1"`) | `CAISSON` -> `IRONFORGE v0.4.0` Gate 3 |
-| **`SBM/v1`** | `"ironforge.sbm/v1"` (`CAISSON_LANGSEC_GUARD`, `CAISSON_C7_DECLASSIFIER`) | `CAISSON` -> `IRONFORGE v0.4.0` Gate 2 Datalog (`--extra-sbm`) |
-| **`BoresightPovSeedV1`** | `"xonoxitron.caisson.pov-seed.v1"` (strictly untrusted PoV seed, never a spec) | `BORESIGHT v0.6.0` / `METAMORPH v3.2.0` -> `CAISSON` |
-| **`EuCraIncidentBundleV1`** | `"bulkhead.eu_cra.incident_bundle/v1"` (`b"bulkhead.eu_cra.incident_bundle/v1\0"`) | `BULKHEAD v0.4.0` -> `CAISSON` |
+| **`ProofLockV1` & `FormalCertificateV1`** | `"ironforge.proof.lock/v1"` (`b"ironforge-prooflock/v1\0"`) · `"ironforge.formal-cert/v1"` (`b"ironforge-proof-cert/v1\0"`, `"caisson-dual-lineage-v1"`) | `CAISSON` -> `IRONFORGE v0.5.0` Gate 3 |
+| **`SBM/v1`** | `"ironforge.sbm/v1"` (`CAISSON_LANGSEC_GUARD`, `CAISSON_C7_DECLASSIFIER`) | `CAISSON` -> `IRONFORGE v0.5.0` Gate 2 Datalog (`--extra-sbm`) |
+| **`BoresightPovSeedV1`** | `"xonoxitron.caisson.pov-seed.v1"` (strictly untrusted PoV seed, never a spec) | `BORESIGHT v0.7.0` / `METAMORPH v3.4.0` -> `CAISSON` |
+| **`EuCraIncidentBundleV1`** | `"bulkhead.eu_cra.incident_bundle/v1"` (`b"bulkhead.eu_cra.incident_bundle/v1\0"`) | `BULKHEAD v0.5.0` -> `CAISSON` |
 | **`LineageTaintV1` & `ContainmentTriggerV1`** | 16B `X-Caplock-Lineage` (`SipHash-2-4`) · `"containment_trigger/v1"` (`b"containment_trigger/v1\0"`) | `CAPLOCK` <-> `BULKHEAD` (shared codecs in `caisson-protocol`) |
 | **`CycloneDX 1.6` & `SARIF 2.1.0`** | `cyclonedx-1.6://blake3:...` · `https://json.schemastore.org/sarif-2.1.0.json` | `CAISSON` -> `IRONFORGE` / `BORESIGHT` / GitHub Code Scanning |
 
@@ -170,14 +170,14 @@ CAISSON introduces zero breaking changes to the shared wire contracts and verifi
 
 ## 6. Unified 8-Pillar `xonoxitron` Cybersecurity Suite
 
-**`🏗️ CAISSON`** is Pillar 2 (Watertight LangSec Parser & Wasm Sandbox Foundry) of the Unified 8-Pillar `xonoxitron` Cybersecurity Suite. Every pillar runs 100% standalone on Day 1 with 0% functional overlap; `⚡ ASMIE` (`v0.5.0`), `🎯 BORESIGHT` (`v0.6.0`), and `💀 METAMORPH` (`v3.2.0`) operate strictly outside the zero-LLM deterministic Rust defense TCB (`🔥 IRONFORGE`, `🏗️ CAISSON`, `🔐 CAPLOCK`, `⚓ BULKHEAD`, `🧱 SHEARWALL`), and `METAMORPH` never signs production `IntentSeal/v1` specs (`NO_AI_AUTHORED_SPECS`). See the [8-Pillar Dream Team Synergy Playbooks](https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md) for 6 ready-to-run cross-repo architectures:
+**`🏗️ CAISSON`** is Pillar 2 (Watertight LangSec Parser & Wasm Sandbox Foundry) of the Unified 8-Pillar `xonoxitron` Cybersecurity Suite. Every pillar runs 100% standalone on Day 1 with 0% functional overlap; `⚡ ASMIE` (`v0.5.0`), `🎯 BORESIGHT` (`v0.7.0`), and `💀 METAMORPH` (`v3.4.0`) operate strictly outside the zero-LLM deterministic Rust defense TCB (`🔥 IRONFORGE`, `🏗️ CAISSON`, `🔐 CAPLOCK`, `⚓ BULKHEAD`, `🧱 SHEARWALL`), and `METAMORPH` never signs production `IntentSeal/v1` specs (`NO_AI_AUTHORED_SPECS`). See the [8-Pillar Dream Team Synergy Playbooks](https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md) for 6 ready-to-run cross-repo architectures:
 
 ```mermaid
 flowchart TB
     subgraph AI_OFF["Local AI Substrate, Offline Intel & Authorized Offense (Outside Zero-LLM Defense TCB)"]
         AS["⚡ ASMIE (v0.5.0, MIT) - Bare-Metal Assembly/C99 LLM Inference Engine (2.9 KB MCU to 671B MoE)"]
-        BS["🎯 BORESIGHT (v0.6.0, MIT) - Offline Threat Intel, Int8 Vector Search & SARIF/SBOM/OCSF Enricher"]
-        MM["💀 METAMORPH (v3.2.0, Apache-2.0) - Autonomous Zero-Day Research & PoV Factory"]
+        BS["🎯 BORESIGHT (v0.7.0, MIT) - Offline Threat Intel, Int8 Vector Search & SARIF/SBOM/OCSF Enricher"]
+        MM["💀 METAMORPH (v3.4.0, Apache-2.0) - Autonomous Zero-Day Research & PoV Factory"]
     end
 
     subgraph BUILD["Pre-Deploy & Out-of-Band Defense Synthesis (0% Runtime Tax, 0 Runtime LLMs)"]

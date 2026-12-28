@@ -147,7 +147,7 @@ docker run --rm --read-only --network=none caisson:local demo --json
 
 **`🏗️ CAISSON`** runs **100% standalone** on Day 1 and plugs seamlessly into the rest of the 8-pillar suite over open wire contracts (see the [8-Pillar Dream Team Synergy Playbooks](https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md) for full end-to-end recipes):
 
-- **Consuming `⚓ BULKHEAD v0.4.0` Incidents & Shipping `EnvoyWasm` `.bee` Shields:**
+- **Consuming `⚓ BULKHEAD v0.5.0` Incidents & Shipping `EnvoyWasm` `.bee` Shields:**
   Verify any CAISSON-forged `.bee` capsule directly inside `BULKHEAD` before shadow-gate promotion:
   ```bash
   bulkhead shield verify \
@@ -155,7 +155,7 @@ docker run --rm --read-only --network=none caisson:local demo --json
     --pubkey "$(cat /tmp/publisher.pub)" \
     --allow-envoy-wasm --json
   ```
-- **Pinning C7 Declassifiers into `🔥 IRONFORGE v0.4.0` & Enforcing in `🔐 CAPLOCK v0.4.0`:**
+- **Pinning C7 Declassifiers into `🔥 IRONFORGE v0.5.0` & Enforcing in `🔐 CAPLOCK v0.5.0`:**
   Fold CAISSON's `SBM/v1` barrier graph into `IRONFORGE` Gate 2 Datalog and pin the signed `CaissonDeclassifierManifest/v1` into `BuildTrustBundle/v1`:
   ```bash
   ironforge scan . --extra-sbm /tmp/tls-out/guard.sbm.json --json
@@ -167,10 +167,10 @@ docker run --rm --read-only --network=none caisson:local demo --json
     --caisson-manifest /tmp/mcp_github_issue.manifest.json \
     --out /tmp/build-trust-bundle.dsse.json
   ```
-  `CAPLOCK v0.4.0` verifies `X-Caplock-Declassifier-Digest` in constant time against `caplock_handoff.pinned_mcp_manifests["caisson://declassifier/<id>"]` and fails CLOSED (`403 MANIFEST_DRIFT` + `ContainmentTrigger/v1`) on any drift.
+  `CAPLOCK v0.5.0` verifies `X-Caplock-Declassifier-Digest` in constant time against `caplock_handoff.pinned_mcp_manifests["caisson://declassifier/<id>"]` and fails CLOSED (`403 MANIFEST_DRIFT` + `ContainmentTrigger/v1`) on any drift.
 - **Hardening & Starter Guard Generation (`🧱 SHEARWALL v0.2.0`):**
   Synthesize starter `caisson-guard.csn` and `caisson-declassifier.csn` specifications directly from Tier 0 MCU / Tier 4 AI-host snapshots with `shearwall export --format suite`, then compile, verify, and FROST-sign them natively in `CAISSON v0.2.0` (`caisson forge-bee ... --cve-id ... --disclosure-date ... --target-purl ...` with `RC=0`).
 - **Native Zero-Dep MCP Server (`caisson mcp`):**
   Wire `./target/release/caisson mcp --workspace-root <DIR>` into Claude Desktop, Cursor, VS Code, or Antigravity to expose all 7 sandboxed LangSec tools (`compile_csn`, `verify_wasm_shield`, `fuzz_differential`, `forge_bee`, `forge_declassifier`, `list_templates`, `inspect_ftlc_invariants`) and `caisson://` resources over stdio JSON-RPC 2.0.
-- **Offline Enrichment & Untrusted PoV Seeding (`🎯 BORESIGHT v0.6.0` & `💀 METAMORPH v3.2.0`):**
+- **Offline Enrichment & Untrusted PoV Seeding (`🎯 BORESIGHT v0.7.0` & `💀 METAMORPH v3.4.0`):**
   Enrich CAISSON `SARIF 2.1.0` or `CycloneDX 1.6` outputs offline with `boresight enrich /tmp/verify.sarif --fail-on kev`, and optionally feed `BoresightPovSeedV1` (`xonoxitron.caisson.pov-seed.v1`) payloads as untrusted PoV test seeds (strictly gated by `NO_AI_AUTHORED_SPECS` + human `IntentSeal/v1` quorum).

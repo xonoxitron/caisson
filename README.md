@@ -104,9 +104,9 @@ flowchart LR
     end
 
     subgraph Consumers["Unified Suite Consumers"]
-        BH["BULKHEAD (v0.4.0) - Signed EnvoyWasm .bee Capsule (ttl<=14d)"]
-        CL["CAPLOCK (v0.4.0) - Signed C7 Zero-Import WASI Declassifier"]
-        IF["IRONFORGE (v0.4.0) - proof.lock + FormalCertificateV1 + SBM/v1 + SBOM"]
+        BH["BULKHEAD (v0.5.0) - Signed EnvoyWasm .bee Capsule (ttl<=14d)"]
+        CL["CAPLOCK (v0.5.0) - Signed C7 Zero-Import WASI Declassifier"]
+        IF["IRONFORGE (v0.5.0) - proof.lock + FormalCertificateV1 + SBM/v1 + SBOM"]
     end
 
     SPEC --> DSL --> FTLC --> FACTS --> EMIT
@@ -311,8 +311,8 @@ Measured directly with `./target/release/caisson bench --iterations 100 --json` 
 flowchart TB
     subgraph AI_OFF["Local AI Substrate, Offline Intel & Authorized Offense (Outside Zero-LLM Defense TCB)"]
         AS["⚡ ASMIE (v0.5.0, MIT) - Bare-Metal Assembly/C99 LLM Inference Engine (2.9 KB MCU to 671B MoE)"]
-        BS["🎯 BORESIGHT (v0.6.0, MIT) - Offline Threat Intel, Int8 Vector Search & SARIF/SBOM/OCSF Enricher"]
-        MM["💀 METAMORPH (v3.2.0, Apache-2.0) - Autonomous Zero-Day Research & PoV Factory"]
+        BS["🎯 BORESIGHT (v0.7.0, MIT) - Offline Threat Intel, Int8 Vector Search & SARIF/SBOM/OCSF Enricher"]
+        MM["💀 METAMORPH (v3.4.0, Apache-2.0) - Autonomous Zero-Day Research & PoV Factory"]
     end
 
     subgraph BUILD["Pre-Deploy & Out-of-Band Defense Synthesis (0% Runtime Tax, 0 Runtime LLMs)"]
@@ -360,8 +360,8 @@ flowchart TB
 | Pillar | Repository | Emoji | Tag / Release | Role |
 | :---: | :--- | :---: | :---: | :--- |
 | `0A` | [`ASMIE`](https://github.com/xonoxitron/asmie) | `⚡` | `v0.5.0` | Bare-metal Assembly/C99 LLM inference engine (2.9 KB MCU to 671B MoE) |
-| `0B` | [`BORESIGHT`](https://github.com/xonoxitron/boresight) | `🎯` | `v0.6.0` | Offline threat intelligence, int8 vector search & SARIF enricher |
-| `0C` | [`METAMORPH`](https://github.com/xonoxitron/metamorph) | `💀` | `v3.3.0` | Autonomous zero-day research & PoV factory |
+| `0B` | [`BORESIGHT`](https://github.com/xonoxitron/boresight) | `🎯` | `v0.7.0` | Offline threat intelligence, int8 vector search & SARIF enricher |
+| `0C` | [`METAMORPH`](https://github.com/xonoxitron/metamorph) | `💀` | `v3.4.0` | Autonomous zero-day research & PoV factory |
 | `1` | [`IRONFORGE`](https://github.com/xonoxitron/ironforge) | `🔥` | `v0.5.0` | Pre-deploy build, TR39/MCP context.lock, Datalog SBM & ProofLock foundry |
 | `2` | [**`CAISSON`**](https://github.com/xonoxitron/caisson) *(this repository)* | `🏗️` | `v0.2.0` | Watertight LangSec parser & Wasm sandbox foundry (`.bee` & C7 WASI) |
 | `3` | [`CAPLOCK`](https://github.com/xonoxitron/caplock) | `🔐` | `v0.5.0` | Cross-OS L7 Biscuit capability proxy, FIDES taint & keyless LLM/MCP broker |

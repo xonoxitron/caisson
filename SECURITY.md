@@ -4,7 +4,8 @@
 
 | Version | Supported | Notes |
 |---|---|---|
-| `0.1.x` (`main`) | Yes | Active initial production release security maintenance |
+| `0.2.x` (`main`) | Yes | Active production release security maintenance (`v0.2.0`) |
+| `< 0.2.0` | No | Upgrade to `v0.2.0` |
 
 ## Scope of the CAISSON Trusted Computing Base (TCB)
 

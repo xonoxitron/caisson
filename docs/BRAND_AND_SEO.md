@@ -175,8 +175,8 @@ gh repo edit xonoxitron/caisson \
 | Pillar | Repository | Emoji | Tag / Release | Accent Signature | Relationship to CAISSON |
 | :---: | :--- | :---: | :---: | :--- | :--- |
 | `0A` | [`ASMIE`](https://github.com/xonoxitron/asmie) | `⚡` | `v0.5.0` | Silicon Vermilion `#FF541F` | Bare-metal Assembly/C99 LLM inference engine (2.9 KB MCU to 671B MoE); strictly outside CAISSON's zero-LLM TCB |
-| `0B` | [`BORESIGHT`](https://github.com/xonoxitron/boresight) | `🎯` | `v0.6.0` | Bore Vermilion `#FF622E` + Emerald `#5EC98B` | Offline threat intelligence, int8 vector search & SARIF enricher; exports untrusted `BoresightPovSeedV1` (`xonoxitron.caisson.pov-seed.v1`) |
-| `0C` | [`METAMORPH`](https://github.com/xonoxitron/metamorph) | `💀` | `v3.3.0` | Ice Cyan `#67B7D1` | Autonomous zero-day research & PoV factory; feeds untrusted PoV mutation seeds only (`NO_AI_AUTHORED_SPECS`) |
+| `0B` | [`BORESIGHT`](https://github.com/xonoxitron/boresight) | `🎯` | `v0.7.0` | Bore Vermilion `#FF622E` + Emerald `#5EC98B` | Offline threat intelligence, int8 vector search & SARIF enricher; exports untrusted `BoresightPovSeedV1` (`xonoxitron.caisson.pov-seed.v1`) |
+| `0C` | [`METAMORPH`](https://github.com/xonoxitron/metamorph) | `💀` | `v3.4.0` | Ice Cyan `#67B7D1` | Autonomous zero-day research & PoV factory; feeds untrusted PoV mutation seeds only (`NO_AI_AUTHORED_SPECS`) |
 | `1` | [`IRONFORGE`](https://github.com/xonoxitron/ironforge) | `🔥` | `v0.5.0` | Molten Orange `#FF5722` | Pre-deploy build, TR39/MCP context.lock, Datalog SBM & ProofLock foundry; ingests CAISSON `SBM/v1`, `FormalCertificateV1`, `proof.lock`, `CycloneDX 1.6` |
 | `2` | [**`CAISSON`**](https://github.com/xonoxitron/caisson) *(this repository)* | `🏗️` | `v0.2.0` | **Copper-Brick `#E05A2B` + Wasm Cyan `#22D3EE` + Emerald `#10B981`** | Watertight LangSec parser & Wasm sandbox foundry (`.bee` & C7 WASI) |
 | `3` | [`CAPLOCK`](https://github.com/xonoxitron/caplock) | `🔐` | `v0.5.0` | Electric Cyan `#00E5FF` + Violet `#7C4DFF` | Cross-OS L7 Biscuit capability proxy, FIDES taint & keyless LLM/MCP broker; enforces CAISSON C7 zero-import WASI declassifiers |
