@@ -445,6 +445,15 @@ fn run_linux_live_compile(
     }
 
     let wasm_bytes = read_regular_file_hardened(&out_wasm_path, policy.rlimit_fsize_bytes)?;
+    if wasm_bytes.is_empty() {
+        return Err(JailError::ExecutionFailed {
+            tool: "ftlc-caisson".to_owned(),
+            code: outcome.status.code(),
+            stderr:
+                "live jailed compiler produced empty guard.wasm (0 bytes); refusing silent fallback"
+                    .to_owned(),
+        });
+    }
     let facts_report = if out_facts_path.exists() {
         let raw_facts = read_regular_file_hardened(&out_facts_path, policy.rlimit_fsize_bytes)?;
         let parsed: CaissonFactsReportV1 =
@@ -711,6 +720,87 @@ pub fn probe_jail_readiness_with_pin(pin_manifest_path: Option<&Path>) -> JailRe
         recommended_mode,
         notes,
     }
+}
+
+/// Compiles portable C++23 source (`portable_cpp`) into a zero-import Wasm32 MVP binary using
+/// an external `clang++` (`--target=wasm32 -O2 -nostdlib`) toolchain if installed on the host.
+///
+/// Fails closed with [`JailError::ToolchainUnavailable`] when `clang++` or `wasm-ld` is absent,
+/// and enforces `wall_timeout_secs`, binary symlink rejection, and non-empty Wasm output.
+pub fn compile_portable_cpp_with_clang_wasm(
+    portable_cpp: &str,
+    include_dir: Option<&Path>,
+    policy: &JailPolicy,
+) -> Result<Vec<u8>, JailError> {
+    policy.validate()?;
+    let clang_path = find_in_path("clang++").or_else(|| find_in_path("clang")).ok_or_else(|| {
+        JailError::ToolchainUnavailable(
+            "`clang++`/`clang` not found in PATH; pass `--lineage native` to use CAISSON's pure-Rust Wasm MVP compiler + IR abstract interpreter".to_owned(),
+        )
+    })?;
+    if find_in_path("wasm-ld").is_none() {
+        return Err(JailError::ToolchainUnavailable(
+            "`wasm-ld` (lld) not found in PATH for `--target=wasm32`; pass `--lineage native` to use CAISSON's pure-Rust Wasm MVP compiler + IR abstract interpreter".to_owned(),
+        ));
+    }
+    if fs::symlink_metadata(&clang_path)?.file_type().is_symlink() {
+        return Err(JailError::SymlinkBinaryRejected(
+            clang_path.display().to_string(),
+        ));
+    }
+    if let Some(pin) = policy.clang_sha256_pin.as_deref() {
+        crate::pin::verify_binary_sha256(&clang_path, pin)?;
+    }
+
+    let tmp = tempfile::Builder::new()
+        .prefix("caisson-clang-wasm-")
+        .tempdir()?;
+    let src_path = tmp.path().join("guard.cpp");
+    let out_wasm = tmp.path().join("guard.wasm");
+    fs::write(&src_path, portable_cpp.as_bytes())?;
+
+    let mut cmd = Command::new(&clang_path);
+    cmd.env_clear();
+    cmd.env("LC_ALL", "C");
+    cmd.env("TMPDIR", tmp.path());
+    cmd.args([
+        "--target=wasm32",
+        "-std=c++23",
+        "-O2",
+        "-fno-exceptions",
+        "-fno-rtti",
+        "-nostdlib",
+        "-Wl,--no-entry",
+        "-Wl,--export=caisson_inspect_frame",
+        "-Wl,--export=memory",
+    ]);
+    if let Some(inc) = include_dir {
+        cmd.arg("-I").arg(inc);
+    }
+    cmd.arg("-o").arg(&out_wasm).arg(&src_path);
+
+    let outcome = run_command_with_timeout(
+        &mut cmd,
+        "clang++",
+        Duration::from_secs(policy.wall_timeout_secs),
+    )?;
+    if !outcome.status.success() {
+        return Err(JailError::ExecutionFailed {
+            tool: "clang++".to_owned(),
+            code: outcome.status.code(),
+            stderr: outcome.stderr,
+        });
+    }
+    let wasm_bytes = read_regular_file_hardened(&out_wasm, policy.rlimit_fsize_bytes)?;
+    if wasm_bytes.is_empty() {
+        return Err(JailError::ExecutionFailed {
+            tool: "clang++".to_owned(),
+            code: outcome.status.code(),
+            stderr: "clang++ produced empty guard.wasm (0 bytes); refusing silent fallback"
+                .to_owned(),
+        });
+    }
+    Ok(wasm_bytes)
 }
 
 /// Probes host OS, Linux `unshare` operational readiness, and optional `ftlc`/`clang` binaries.

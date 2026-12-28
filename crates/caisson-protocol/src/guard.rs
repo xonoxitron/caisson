@@ -170,6 +170,53 @@ pub enum WireRuleSpec {
         /// Deny status code.
         deny_code: u16,
     },
+    /// Validate strict RFC 8259 JSON / JSON-RPC 2.0 / MCP structural framing (bounded depth,
+    /// no unescaped control chars or NULs, optional duplicate-key rejection, exact framing with
+    /// `ForbidTrailingBytes`).
+    JsonFrame {
+        /// Maximum permitted JSON nesting depth (`1..=16`).
+        max_depth: u8,
+        /// Whether duplicate object keys are strictly rejected.
+        reject_duplicate_keys: bool,
+        /// Deny status code.
+        deny_code: u16,
+    },
+    /// Validate MQTT v3.1.1 / v5.0 fixed header & 1..=4 byte varint `Remaining Length` framing.
+    MqttPacketFrame {
+        /// Maximum permitted MQTT remaining length in bytes.
+        max_remaining_len: u32,
+        /// Deny status code.
+        deny_code: u16,
+    },
+    /// Validate RFC 1035 DNS wire packet framing (12-byte header, bounded QNAME labels and
+    /// backward-only compression pointers, and bounded resource record lengths).
+    DnsPacketFrame {
+        /// Maximum permitted question count (`QDCOUNT`, `1..=64`).
+        max_questions: u16,
+        /// Deny status code.
+        deny_code: u16,
+    },
+    /// Validate Modbus TCP MBAP 7-byte header (`protocol_id == 0x0000`) & bounded PDU length.
+    ModbusTcpFrame {
+        /// Maximum permitted Modbus PDU length in bytes (`1..=253`).
+        max_pdu_len: u16,
+        /// Deny status code.
+        deny_code: u16,
+    },
+    /// Validate a generic big-endian length-prefixed binary protocol frame (`u8`/`u16`/`u32`
+    /// length field at `offset`, fixed header size `header_bytes`, bounded `max_payload_len`).
+    LengthPrefixedFrame {
+        /// Byte offset of the big-endian payload length field.
+        offset: u32,
+        /// Width of the big-endian length field in bytes (`1`, `2`, or `4`).
+        width: u8,
+        /// Fixed header size in bytes preceding the variable payload.
+        header_bytes: u32,
+        /// Maximum permitted payload length in bytes.
+        max_payload_len: u32,
+        /// Deny status code.
+        deny_code: u16,
+    },
 }
 
 /// Finite output field constraint for `CAPLOCK` C7 parse-and-re-emit JCS declassifiers.
@@ -384,7 +431,11 @@ pub enum DualLineageMode {
     /// Live jailed `clang --target=wasm32-wasi` MVP + native `caisson-dsl` Wasm MVP parity.
     #[serde(rename = "LIVE_CLANG_AND_NATIVE")]
     LiveClangAndNative,
-    /// Pure-Rust native dual-pipeline Wasm MVP emitter parity (offline / cross-OS mode).
+    /// Pure-Rust native cross-representation parity: Direct IR Abstract Interpreter vs compiled
+    /// Wasm MVP bytecode executed in `wasmi` (primary & secondary Wasm lowerings).
+    #[serde(rename = "NATIVE_IR_AND_WASM")]
+    NativeIrAndWasm,
+    /// Legacy pure-Rust native dual-pipeline Wasm MVP emitter parity mode.
     #[serde(rename = "NATIVE_DUAL_EMITTER")]
     NativeDualEmitter,
 }
@@ -538,7 +589,7 @@ pub const MAX_WASM_MEMORY_BYTES: u32 = MAX_WASM_MEMORY_PAGES * 65_536;
 
 /// Untrusted CVE/PoV seed payload exported offline by `BORESIGHT` (`xonoxitron.caisson.pov-seed.v1`).
 ///
-/// Strictly treated as untrusted PoV test input — NEVER as an AI-authored security specification!
+/// Strictly treated as untrusted PoV test input -- NEVER as an AI-authored security specification!
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoresightPovSeedV1 {
     /// Must equal [`BORESIGHT_POV_SEED_SCHEMA_V1`].

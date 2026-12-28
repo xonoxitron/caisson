@@ -24,7 +24,7 @@ RUN cargo build --release --locked --bin caisson
 FROM gcr.io/distroless/cc-debian12:nonroot AS runtime
 
 LABEL org.opencontainers.image.title="CAISSON" \
-      org.opencontainers.image.version="0.1.1" \
+      org.opencontainers.image.version="0.2.0" \
       org.opencontainers.image.description="Compiler-Verified LangSec Boundary-Guard (.bee) & Zero-Syscall C7 Declassifier Foundry" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.source="https://github.com/xonoxitron/caisson"

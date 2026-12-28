@@ -203,6 +203,57 @@ pub enum CompiledRule {
         /// HTTP/RPC deny status code.
         deny_code: u16,
     },
+    /// Validate RFC 8259 JSON / JSON-RPC 2.0 / MCP structural framing.
+    JsonFrame {
+        /// Maximum JSON nesting depth (`1..=16`).
+        max_depth: u8,
+        /// Whether duplicate object keys are strictly rejected.
+        reject_duplicate_keys: bool,
+        /// HTTP/RPC deny status code.
+        deny_code: u16,
+    },
+    /// Validate MQTT v3.1.1 / v5.0 fixed header & 1..=4 byte varint Remaining Length framing.
+    MqttPacketFrame {
+        /// Maximum permitted remaining length in bytes.
+        max_remaining_len: u32,
+        /// HTTP/RPC deny status code.
+        deny_code: u16,
+    },
+    /// Validate RFC 1035 DNS wire packet framing.
+    DnsPacketFrame {
+        /// Maximum permitted question count (`1..=64`).
+        max_questions: u16,
+        /// HTTP/RPC deny status code.
+        deny_code: u16,
+    },
+    /// Validate Modbus TCP MBAP 7-byte header and bounded PDU length.
+    ModbusTcpFrame {
+        /// Maximum permitted PDU length in bytes (`1..=253`).
+        max_pdu_len: u16,
+        /// HTTP/RPC deny status code.
+        deny_code: u16,
+    },
+    /// Validate generic big-endian length-prefixed binary framing.
+    LengthPrefixedFrame {
+        /// Byte offset of big-endian payload length field.
+        offset: u32,
+        /// Field width in bytes (`1`, `2`, or `4`).
+        width: u8,
+        /// Fixed header size in bytes preceding variable payload.
+        header_bytes: u32,
+        /// Maximum permitted payload length in bytes.
+        max_payload_len: u32,
+        /// HTTP/RPC deny status code.
+        deny_code: u16,
+    },
+    /// Synthesized exact fixed-length enforcement when `ForbidTrailingBytes` is paired with
+    /// fixed-offset binary rules (`RequirePrefix` / `U16Range`) and no variable-length framer.
+    ExactFixedLength {
+        /// Exact required total frame length in bytes.
+        expected_len: u32,
+        /// HTTP/RPC deny status code.
+        deny_code: u16,
+    },
 }
 
 /// Compiled finite domain for a single `CAPLOCK` C7 declassifier JSON output field.
@@ -438,11 +489,13 @@ pub fn compile_ir(spec: &CaissonGuardSpecV1) -> Result<TransducerIr, DslError> {
             } => {
                 let bytes = hex::decode(bytes_hex).map_err(|e| DslError::Parse {
                     line: 1,
+                    col: 1,
                     message: format!("invalid require_prefix hex `{bytes_hex}`: {e}"),
                 })?;
                 if bytes.is_empty() {
                     return Err(DslError::Parse {
                         line: 1,
+                        col: 1,
                         message: "require_prefix bytes_hex must be non-empty".to_owned(),
                     });
                 }
@@ -462,6 +515,7 @@ pub fn compile_ir(spec: &CaissonGuardSpecV1) -> Result<TransducerIr, DslError> {
                 if min > max {
                     return Err(DslError::Parse {
                         line: 1,
+                        col: 1,
                         message: format!("u16_range `{field}` has min ({min}) > max ({max})"),
                     });
                 }
@@ -516,6 +570,172 @@ pub fn compile_ir(spec: &CaissonGuardSpecV1) -> Result<TransducerIr, DslError> {
                     deny_code: *deny_code,
                 });
             }
+            WireRuleSpec::JsonFrame {
+                max_depth,
+                reject_duplicate_keys,
+                deny_code,
+            } => {
+                if *max_depth == 0 || *max_depth > 16 {
+                    return Err(DslError::Parse {
+                        line: 1,
+                        col: 1,
+                        message: format!("json_frame max_depth={max_depth} must be in 1..=16"),
+                    });
+                }
+                rules.push(CompiledRule::JsonFrame {
+                    max_depth: *max_depth,
+                    reject_duplicate_keys: *reject_duplicate_keys,
+                    deny_code: *deny_code,
+                });
+            }
+            WireRuleSpec::MqttPacketFrame {
+                max_remaining_len,
+                deny_code,
+            } => {
+                if *max_remaining_len == 0 || *max_remaining_len > 65_536 {
+                    return Err(DslError::Parse {
+                        line: 1,
+                        col: 1,
+                        message: format!(
+                            "mqtt_packet_frame max_remaining_len={max_remaining_len} must be in 1..=65536"
+                        ),
+                    });
+                }
+                rules.push(CompiledRule::MqttPacketFrame {
+                    max_remaining_len: *max_remaining_len,
+                    deny_code: *deny_code,
+                });
+            }
+            WireRuleSpec::DnsPacketFrame {
+                max_questions,
+                deny_code,
+            } => {
+                if *max_questions == 0 || *max_questions > 64 {
+                    return Err(DslError::Parse {
+                        line: 1,
+                        col: 1,
+                        message: format!(
+                            "dns_packet_frame max_questions={max_questions} must be in 1..=64"
+                        ),
+                    });
+                }
+                rules.push(CompiledRule::DnsPacketFrame {
+                    max_questions: *max_questions,
+                    deny_code: *deny_code,
+                });
+            }
+            WireRuleSpec::ModbusTcpFrame {
+                max_pdu_len,
+                deny_code,
+            } => {
+                if *max_pdu_len == 0 || *max_pdu_len > 253 {
+                    return Err(DslError::Parse {
+                        line: 1,
+                        col: 1,
+                        message: format!(
+                            "modbus_tcp_frame max_pdu_len={max_pdu_len} must be in 1..=253"
+                        ),
+                    });
+                }
+                rules.push(CompiledRule::ModbusTcpFrame {
+                    max_pdu_len: *max_pdu_len,
+                    deny_code: *deny_code,
+                });
+            }
+            WireRuleSpec::LengthPrefixedFrame {
+                offset,
+                width,
+                header_bytes,
+                max_payload_len,
+                deny_code,
+            } => {
+                if !matches!(width, 1 | 2 | 4) {
+                    return Err(DslError::Parse {
+                        line: 1,
+                        col: 1,
+                        message: format!(
+                            "length_prefixed_frame width must be 1, 2, or 4 (got {width})"
+                        ),
+                    });
+                }
+                if offset.saturating_add(u32::from(*width)) > *header_bytes {
+                    return Err(DslError::Parse {
+                        line: 1,
+                        col: 1,
+                        message: format!(
+                            "length_prefixed_frame offset ({offset}) + width ({width}) exceeds header_bytes ({header_bytes})"
+                        ),
+                    });
+                }
+                if *max_payload_len == 0 || *max_payload_len > 65_536 {
+                    return Err(DslError::Parse {
+                        line: 1,
+                        col: 1,
+                        message: format!(
+                            "length_prefixed_frame max_payload_len={max_payload_len} must be in 1..=65536"
+                        ),
+                    });
+                }
+                rules.push(CompiledRule::LengthPrefixedFrame {
+                    offset: *offset,
+                    width: *width,
+                    header_bytes: *header_bytes,
+                    max_payload_len: *max_payload_len,
+                    deny_code: *deny_code,
+                });
+            }
+        }
+    }
+
+    // Enforce zero silent no-ops for `ForbidTrailingBytes`:
+    // Must bind to a concrete protocol framer (TLS, HTTP/1.1, JSON, MQTT, DNS, Modbus,
+    // length-prefixed, or C7 output_schema) OR synthesize exact fixed-length enforcement over
+    // fixed-offset binary rules (`RequirePrefix` / `U16Range`). Otherwise fail CLOSED!
+    if let Some(trailing_deny) = rules.iter().find_map(|r| match *r {
+        CompiledRule::ForbidTrailingBytes { deny_code } => Some(deny_code),
+        _ => None,
+    }) {
+        let has_variable_framer = spec.kind == GuardKind::CaplockC7Declassifier
+            || rules.iter().any(|r| {
+                matches!(
+                    r,
+                    CompiledRule::TlsClientHelloMaxExtLen { .. }
+                        | CompiledRule::RejectHttpSmuggling { .. }
+                        | CompiledRule::JsonFrame { .. }
+                        | CompiledRule::MqttPacketFrame { .. }
+                        | CompiledRule::DnsPacketFrame { .. }
+                        | CompiledRule::ModbusTcpFrame { .. }
+                        | CompiledRule::LengthPrefixedFrame { .. }
+                )
+            });
+
+        if !has_variable_framer {
+            let mut max_fixed_extent = 0u32;
+            for r in &rules {
+                match r {
+                    CompiledRule::RequirePrefix { offset, bytes, .. } => {
+                        let end = offset.saturating_add(u32::try_from(bytes.len()).unwrap_or(0));
+                        max_fixed_extent = max_fixed_extent.max(end);
+                    }
+                    CompiledRule::U16Range { offset, .. } => {
+                        let end = offset.saturating_add(2);
+                        max_fixed_extent = max_fixed_extent.max(end);
+                    }
+                    _ => {}
+                }
+            }
+            if max_fixed_extent > 0 {
+                rules.push(CompiledRule::ExactFixedLength {
+                    expected_len: max_fixed_extent,
+                    deny_code: trailing_deny,
+                });
+            } else {
+                return Err(DslError::Parse {
+                    line: 1,
+                    col: 1,
+                    message: "forbid_trailing_bytes requires a protocol framing rule (`tls_clienthello_max_ext_len`, `reject_http_smuggling`, `json_frame`, `mqtt_packet_frame`, `dns_packet_frame`, `modbus_tcp_frame`, `length_prefixed_frame`, `output_schema`, or fixed-offset `require_prefix`/`u16_range`); refusing silent no-op".to_owned(),
+                });
+            }
         }
     }
 
@@ -524,6 +744,7 @@ pub fn compile_ir(spec: &CaissonGuardSpecV1) -> Result<TransducerIr, DslError> {
         (GuardKind::CaplockC7Declassifier, None) => {
             return Err(DslError::Parse {
                 line: 1,
+                col: 1,
                 message: "CaplockC7Declassifier requires output_schema".to_owned(),
             });
         }
@@ -563,6 +784,7 @@ fn compile_schema(schema: &DeclassifierSchemaSpec) -> Result<CompiledDeclassifie
     if schema.max_depth == 0 || schema.max_depth > 16 {
         return Err(DslError::Parse {
             line: 1,
+            col: 1,
             message: format!(
                 "output_schema max_depth={} must be in 1..=16",
                 schema.max_depth
@@ -572,12 +794,14 @@ fn compile_schema(schema: &DeclassifierSchemaSpec) -> Result<CompiledDeclassifie
     if !schema.reject_duplicate_keys {
         return Err(DslError::Parse {
             line: 1,
+            col: 1,
             message: "output_schema must enforce reject_duplicate_keys == true".to_owned(),
         });
     }
     if schema.fields.is_empty() {
         return Err(DslError::Parse {
             line: 1,
+            col: 1,
             message: "output_schema must declare at least one field".to_owned(),
         });
     }
@@ -594,6 +818,7 @@ fn compile_schema(schema: &DeclassifierSchemaSpec) -> Result<CompiledDeclassifie
                 if f.allowed_values.is_empty() {
                     return Err(DslError::Parse {
                         line: 1,
+                        col: 1,
                         message: format!("enum field `{}` has empty allowed_values", f.name),
                     });
                 }
@@ -603,11 +828,13 @@ fn compile_schema(schema: &DeclassifierSchemaSpec) -> Result<CompiledDeclassifie
                 let min = f.min_u64.unwrap_or(0);
                 let max = f.max_u64.ok_or_else(|| DslError::Parse {
                     line: 1,
+                    col: 1,
                     message: format!("u64_range field `{}` missing max_u64", f.name),
                 })?;
                 if min > max {
                     return Err(DslError::Parse {
                         line: 1,
+                        col: 1,
                         message: format!("u64_range field `{}` has min > max", f.name),
                     });
                 }
@@ -619,6 +846,7 @@ fn compile_schema(schema: &DeclassifierSchemaSpec) -> Result<CompiledDeclassifie
                 if max_len == 0 || max_len > 256 {
                     return Err(DslError::Parse {
                         line: 1,
+                        col: 1,
                         message: format!(
                             "ascii_id field `{}` max_len={max_len} must be in 1..=256",
                             f.name
@@ -630,6 +858,7 @@ fn compile_schema(schema: &DeclassifierSchemaSpec) -> Result<CompiledDeclassifie
             other => {
                 return Err(DslError::Parse {
                     line: 1,
+                    col: 1,
                     message: format!("unsupported value_kind `{other}` on field `{}`", f.name),
                 });
             }

@@ -11,6 +11,7 @@ repository.workspace = true
 
 [dependencies]
 caisson-protocol.workspace = true
+caisson-dsl.workspace = true
 serde = { workspace = true, features = ["std"] }
 serde_json = { workspace = true, features = ["std"] }
 blake3 = { workspace = true, features = ["std"] }

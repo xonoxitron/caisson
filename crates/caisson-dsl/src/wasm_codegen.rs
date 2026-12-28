@@ -158,6 +158,20 @@ fn emit_bee_wasm(ir: &TransducerIr, secondary: bool) -> Result<Vec<u8>, DslError
     types
         .ty()
         .function([ValType::I32, ValType::I32], [ValType::I32]);
+    // type 2: (i32, i32, i32) -> i32 (DNS name skipper & JSON value/dup helpers when needed)
+    let has_dns = ir
+        .rules
+        .iter()
+        .any(|r| matches!(r, CompiledRule::DnsPacketFrame { .. }));
+    let has_json = ir
+        .rules
+        .iter()
+        .any(|r| matches!(r, CompiledRule::JsonFrame { .. }));
+    if has_dns || has_json {
+        types
+            .ty()
+            .function([ValType::I32, ValType::I32, ValType::I32], [ValType::I32]);
+    }
 
     let mut funcs = FunctionSection::new();
     let mut codes = CodeSection::new();
@@ -182,24 +196,175 @@ fn emit_bee_wasm(ir: &TransducerIr, secondary: bool) -> Result<Vec<u8>, DslError
         _ => None,
     });
     // Single-pass loop fusion: when `RejectHttpSmuggling` and `DenyPattern(CrlfObsFold)` share
-    // the same deny_code, fuse the body obs-fold check directly after `\r\n\r\n` so every byte
-    // is scanned strictly once (100% identical semantics, cuts 180-header 8 KiB fuel in half!).
+    // the same deny_code (and any `ForbidTrailingBytes` also uses the same deny_code), fuse the
+    // body obs-fold check directly after `\r\n\r\n` so every byte is scanned strictly once.
     let http_smuggling_deny = ir.rules.iter().find_map(|r| match r {
         CompiledRule::RejectHttpSmuggling { deny_code } => Some(*deny_code),
         _ => None,
     });
     let fused_obs_fold = http_smuggling_deny.is_some_and(|hd| {
-        ir.rules.iter().any(|r| {
-            matches!(
-                r,
+        forbid_trailing_deny.is_none_or(|td| td == hd)
+            && ir.rules.iter().any(|r| {
+                matches!(
+                    r,
+                    CompiledRule::DenyPattern {
+                        matcher: CompiledPattern::CrlfObsFold { .. },
+                        deny_code,
+                        ..
+                    } if *deny_code == hd
+                )
+            })
+    });
+
+    // Single-pass loop fusion for short ASCII literal patterns (e.g. `forbid_path_traversal`
+    // `\.\./|%2e%2e`) appearing after `RejectHttpSmuggling` with no non-fused rules in between:
+    // scans headers in the exact same 16-byte SWAR pass (preserving exact deny-code priority via
+    // a deferred match flag!) and only invokes the body scanner when a non-empty HTTP body exists.
+    let http_rule_pos = ir
+        .rules
+        .iter()
+        .position(|r| matches!(r, CompiledRule::RejectHttpSmuggling { .. }));
+    let fused_short_lit_idx: Option<usize> = http_rule_pos.and_then(|hpos| {
+        for (idx, rule) in ir.rules.iter().enumerate().skip(hpos + 1) {
+            match rule {
+                CompiledRule::MaxLength { .. } | CompiledRule::ForbidTrailingBytes { .. } => {
+                    continue;
+                }
                 CompiledRule::DenyPattern {
                     matcher: CompiledPattern::CrlfObsFold { .. },
                     deny_code,
                     ..
-                } if *deny_code == hd
-            )
-        })
+                } if fused_obs_fold && http_smuggling_deny == Some(*deny_code) => continue,
+                CompiledRule::DenyPattern {
+                    matcher:
+                        CompiledPattern::LiteralAlternation {
+                            literals, min_len, ..
+                        },
+                    ..
+                } if *min_len < 4
+                    && !literals.is_empty()
+                    && literals.len() <= 4
+                    && literals.iter().all(|lit| {
+                        !lit.is_empty()
+                            && (0x21..=0x7E).contains(&lit[0])
+                            && !lit.contains(&b'\r')
+                            && !lit.contains(&b'\n')
+                    }) =>
+                {
+                    return Some(idx);
+                }
+                _ => break,
+            }
+        }
+        None
     });
+
+    let fused_short_lits: Option<FusedHttpShortLits> = if let Some(lit_idx) = fused_short_lit_idx {
+        if let CompiledRule::DenyPattern {
+            matcher:
+                CompiledPattern::LiteralAlternation {
+                    literals,
+                    case_insensitive,
+                    ..
+                },
+            deny_code,
+            ..
+        } = &ir.rules[lit_idx]
+        {
+            let mut lit_addrs = Vec::with_capacity(literals.len());
+            let mut distinct_first_bytes = Vec::new();
+            for lit in literals {
+                let norm: Vec<u8> = if *case_insensitive {
+                    lit.iter().map(u8::to_ascii_lowercase).collect()
+                } else {
+                    lit.clone()
+                };
+                let b0 = norm[0];
+                if !distinct_first_bytes.contains(&b0) {
+                    distinct_first_bytes.push(b0);
+                }
+                let addr = arena.alloc(&norm)?;
+                lit_addrs.push((addr, norm.len(), b0));
+            }
+            let body_fn_idx = funcs.len();
+            funcs.function(1);
+            let body_fn = build_short_literals_fn(
+                literals,
+                *case_insensitive,
+                i32::from(*deny_code),
+                0,
+                &mut arena,
+            )?;
+            codes.function(&body_fn);
+            Some(FusedHttpShortLits {
+                lit_addrs,
+                distinct_first_bytes,
+                case_insensitive: *case_insensitive,
+                deny_code: *deny_code,
+                body_fn_idx,
+            })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    // Optional DNS QNAME skipper helper `(base: i32, pos: i32, end: i32) -> i32`
+    let fn_dns_skip_name = if has_dns {
+        let idx = funcs.len();
+        funcs.function(2);
+        codes.function(&build_dns_skip_name_fn());
+        Some(idx)
+    } else {
+        None
+    };
+
+    // Optional JSON structural helper suite (reusing battle-tested SWAR C7 JSON primitives)
+    let json_helpers = if has_json {
+        let scratch = C7Scratch::new(layout.scratch_base, layout.initial_pages);
+        let fn_skip_ws = funcs.len();
+        funcs.function(1);
+        codes.function(&build_skip_ws_fn());
+
+        let fn_validate_esc = funcs.len();
+        funcs.function(1);
+        codes.function(&build_validate_utf8_and_escape_fn());
+
+        let fn_skip_str = funcs.len();
+        funcs.function(1);
+        codes.function(&build_skip_json_string_fn(fn_validate_esc, secondary));
+
+        let fn_skip_num = funcs.len();
+        funcs.function(1);
+        codes.function(&build_skip_json_number_fn());
+
+        let fn_mem_eq = funcs.len();
+        funcs.function(2);
+        codes.function(&build_mem_eq_fn());
+
+        let fn_check_dup_key = funcs.len();
+        funcs.function(2);
+        codes.function(&build_check_dup_key_fn(&scratch, fn_mem_eq));
+
+        let fn_noop_dup_key = funcs.len();
+        funcs.function(2);
+        let mut noop = Function::new([]);
+        noop.instruction(&Instruction::I32Const(0));
+        noop.instruction(&Instruction::End);
+        codes.function(&noop);
+
+        Some((
+            scratch,
+            fn_skip_ws,
+            fn_skip_str,
+            fn_skip_num,
+            fn_check_dup_key,
+            fn_noop_dup_key,
+        ))
+    } else {
+        None
+    };
 
     // Build modular rule checker functions `(ptr: i32, len: i32) -> i32`.
     let mut checker_func_indices: Vec<u32> = Vec::new();
@@ -215,7 +380,7 @@ fn emit_bee_wasm(ir: &TransducerIr, secondary: bool) -> Result<Vec<u8>, DslError
     ));
     checker_func_indices.push(bounds_idx);
 
-    for rule in &ir.rules {
+    for (rule_idx, rule) in ir.rules.iter().enumerate() {
         match rule {
             CompiledRule::MaxLength { max_len, deny_code } => {
                 let idx = funcs.len();
@@ -268,6 +433,121 @@ fn emit_bee_wasm(ir: &TransducerIr, secondary: bool) -> Result<Vec<u8>, DslError
                 codes.function(&build_http_smuggling_checker(
                     *deny_code,
                     fused_obs_fold,
+                    forbid_trailing_deny,
+                    fused_short_lits.as_ref(),
+                    secondary,
+                ));
+                checker_func_indices.push(idx);
+            }
+            CompiledRule::JsonFrame {
+                max_depth,
+                reject_duplicate_keys,
+                deny_code,
+            } => {
+                let (ref scratch, fn_skip_ws, fn_skip_str, fn_skip_num, fn_check_dup, fn_noop_dup) =
+                    *json_helpers
+                        .as_ref()
+                        .ok_or_else(|| DslError::WasmCodegen("missing json helpers".to_owned()))?;
+                let dup_fn = if *reject_duplicate_keys {
+                    fn_check_dup
+                } else {
+                    fn_noop_dup
+                };
+                let fn_skip_val = funcs.len();
+                funcs.function(2);
+                codes.function(&build_skip_json_value_fn(
+                    *max_depth,
+                    scratch,
+                    fn_skip_ws,
+                    fn_skip_str,
+                    fn_skip_num,
+                    dup_fn,
+                ));
+                let idx = funcs.len();
+                funcs.function(1);
+                codes.function(&build_json_frame_checker(
+                    *deny_code,
+                    forbid_trailing_deny,
+                    fn_skip_ws,
+                    fn_skip_val,
+                    secondary,
+                ));
+                checker_func_indices.push(idx);
+            }
+            CompiledRule::MqttPacketFrame {
+                max_remaining_len,
+                deny_code,
+            } => {
+                let idx = funcs.len();
+                funcs.function(1);
+                codes.function(&build_mqtt_frame_checker(
+                    *max_remaining_len,
+                    *deny_code,
+                    forbid_trailing_deny,
+                    secondary,
+                ));
+                checker_func_indices.push(idx);
+            }
+            CompiledRule::DnsPacketFrame {
+                max_questions,
+                deny_code,
+            } => {
+                let skip_fn = fn_dns_skip_name
+                    .ok_or_else(|| DslError::WasmCodegen("missing dns helper".to_owned()))?;
+                let idx = funcs.len();
+                funcs.function(1);
+                codes.function(&build_dns_frame_checker(
+                    *max_questions,
+                    *deny_code,
+                    forbid_trailing_deny,
+                    skip_fn,
+                    secondary,
+                ));
+                checker_func_indices.push(idx);
+            }
+            CompiledRule::ModbusTcpFrame {
+                max_pdu_len,
+                deny_code,
+            } => {
+                let idx = funcs.len();
+                funcs.function(1);
+                codes.function(&build_modbus_tcp_checker(
+                    *max_pdu_len,
+                    *deny_code,
+                    forbid_trailing_deny,
+                    secondary,
+                ));
+                checker_func_indices.push(idx);
+            }
+            CompiledRule::LengthPrefixedFrame {
+                offset,
+                width,
+                header_bytes,
+                max_payload_len,
+                deny_code,
+            } => {
+                let idx = funcs.len();
+                funcs.function(1);
+                codes.function(&build_length_prefixed_checker(
+                    *offset,
+                    *width,
+                    *header_bytes,
+                    *max_payload_len,
+                    *deny_code,
+                    forbid_trailing_deny,
+                    secondary,
+                ));
+                checker_func_indices.push(idx);
+            }
+            CompiledRule::ExactFixedLength {
+                expected_len,
+                deny_code,
+            } => {
+                let idx = funcs.len();
+                funcs.function(1);
+                codes.function(&build_exact_length_checker(
+                    *expected_len,
+                    *deny_code,
                     secondary,
                 ));
                 checker_func_indices.push(idx);
@@ -275,6 +555,9 @@ fn emit_bee_wasm(ir: &TransducerIr, secondary: bool) -> Result<Vec<u8>, DslError
             CompiledRule::DenyPattern {
                 matcher, deny_code, ..
             } => {
+                if fused_short_lit_idx == Some(rule_idx) {
+                    continue;
+                }
                 if fused_obs_fold
                     && matches!(matcher, CompiledPattern::CrlfObsFold { .. })
                     && http_smuggling_deny == Some(*deny_code)
@@ -297,7 +580,8 @@ fn emit_bee_wasm(ir: &TransducerIr, secondary: bool) -> Result<Vec<u8>, DslError
                 checker_func_indices.push(idx);
             }
             CompiledRule::ForbidTrailingBytes { .. } => {
-                // Enforced inside TLS ClientHello framing.
+                // Enforced inline inside protocol framers (TLS, HTTP/1.1, JSON, MQTT, DNS,
+                // Modbus, LengthPrefixed) or via synthesized `ExactFixedLength` in `compile_ir`.
             }
         }
     }
@@ -925,182 +1209,124 @@ fn build_tls_clienthello_checker(
     f
 }
 
-/// Emits fast single-pass SWAR HTTP/1.1 smuggling checker (CL.TE, TE.CL, duplicate CL/TE,
-/// bare CR/LF, obs-fold, whitespace before `:` on CL/TE, control chars) staying well under
-/// `50,000` fuel even on 180+ short headers at `8 KiB`!
-///
-/// When `check_body_obs_fold` is true (loop fusion with `DenyPattern(CrlfObsFold)`), any
-/// remaining body bytes after `\r\n\r\n` are also scanned for `\r\n[ \t]` in the same pass.
-fn build_http_smuggling_checker(
+/// Loop-fused short ASCII literal matcher embedded directly inside [`build_http_smuggling_checker`].
+struct FusedHttpShortLits {
+    lit_addrs: Vec<(u32, usize, u8)>,
+    distinct_first_bytes: Vec<u8>,
+    case_insensitive: bool,
     deny_code: u16,
-    check_body_obs_fold: bool,
-    secondary: bool,
-) -> Function {
-    // params: 0 = ptr, 1 = len
-    // i32 locals:
-    //   2 = p, 3 = end, 4 = line_start, 5 = line_num,
-    //   6 = cl_count, 7 = te_count, 8 = b, 9 = line_len, 10 = first_lo
-    // i64 locals:
-    //   11 = w0, 12 = w1, 13 = c60 (reused as -1 in body scan), 14 = c80
-    //   [when check_body_obs_fold: 15 = c0d, 16 = c01]
-    let i64_locals = if check_body_obs_fold { 6 } else { 4 };
-    let mut f = Function::new([(9, ValType::I32), (i64_locals, ValType::I64)]);
-    let deny = i32::from(deny_code);
+    body_fn_idx: u32,
+}
 
-    f.instruction(&Instruction::LocalGet(0));
-    f.instruction(&Instruction::LocalTee(2));
-    f.instruction(&Instruction::LocalSet(4));
-    f.instruction(&Instruction::LocalGet(0));
-    f.instruction(&Instruction::LocalGet(1));
-    f.instruction(&Instruction::I32Add);
-    f.instruction(&Instruction::LocalSet(3));
+fn emit_http_word_mask_from_stack(
+    f: &mut Function,
+    loc_w: u32,
+    fused_short_lits: Option<&FusedHttpShortLits>,
+) {
+    // Assumes `w` is ALREADY on top of the Wasm stack AND saved in `loc_w` (when fused_short_lits
+    // is Some) via `LocalTee(loc_w)`! Returns the UNMASKED bit-7-per-byte flags (`caller` masks
+    // `(m0 | m1) & c80` once per 16-byte word pair!).
+    // Zero-false-negative SWAR mask across all 2^64 words:
+    //   ctrl_mask = w - 0x2020_2020_2020_2020    (for b < 0x20: 0xDF..=0xFF -> bit 7 ALWAYS 1!)
+    //   lit_mask  = (w ^ splat(b0)) - 0x0101...  (for b == b0:  0xFE..=0xFF -> bit 7 ALWAYS 1!)
+    f.instruction(&Instruction::LocalGet(13)); // c20 = 0x2020_2020_2020_2020
+    f.instruction(&Instruction::I64Sub);
+    if let Some(fl) = fused_short_lits {
+        for &b0 in &fl.distinct_first_bytes {
+            let fold = fl.case_insensitive && b0.is_ascii_alphabetic();
+            let target = if fold { b0 | 0x20 } else { b0 };
+            let splat = u64::from_ne_bytes([target; 8]) as i64;
+            f.instruction(&Instruction::LocalGet(loc_w));
+            if fold {
+                f.instruction(&Instruction::I64Const(0x2020_2020_2020_2020_u64 as i64));
+                f.instruction(&Instruction::I64Or);
+            }
+            f.instruction(&Instruction::I64Const(splat));
+            f.instruction(&Instruction::I64Xor);
+            f.instruction(&Instruction::LocalGet(16)); // c01
+            f.instruction(&Instruction::I64Sub);
+            f.instruction(&Instruction::I64Or);
+        }
+    }
+}
 
-    f.instruction(&Instruction::I64Const(0x6060_6060_6060_6060_u64 as i64));
-    f.instruction(&Instruction::LocalSet(13));
-    f.instruction(&Instruction::I64Const(0x8080_8080_8080_8080_u64 as i64));
-    f.instruction(&Instruction::LocalSet(14));
-
-    f.instruction(&Instruction::Block(BlockType::Empty)); // $done
-    f.instruction(&Instruction::Loop(BlockType::Empty)); // $line_loop
-
-    f.instruction(&Instruction::LocalGet(2));
-    f.instruction(&Instruction::LocalGet(3));
-    f.instruction(&Instruction::I32GeU);
-    f.instruction(&Instruction::BrIf(1)); // -> $done
-
-    f.instruction(&Instruction::LocalGet(2));
-    f.instruction(&Instruction::LocalSet(4)); // line_start = p
-
-    // 16B SWAR fast scan for printable ASCII (0x20..=0x7F)
-    f.instruction(&Instruction::Block(BlockType::Empty)); // $swar8_enter
-    f.instruction(&Instruction::Loop(BlockType::Empty)); // $swar16
-    f.instruction(&Instruction::LocalGet(2));
-    f.instruction(&Instruction::I32Const(16));
-    f.instruction(&Instruction::I32Add);
-    f.instruction(&Instruction::LocalGet(3));
-    f.instruction(&Instruction::I32GtU);
-    f.instruction(&Instruction::BrIf(1));
-
-    f.instruction(&Instruction::LocalGet(2));
-    f.instruction(&Instruction::I64Load(mem0(0)));
-    f.instruction(&Instruction::LocalTee(11));
-    f.instruction(&Instruction::LocalGet(2));
-    f.instruction(&Instruction::I64Load(mem0(8)));
-    f.instruction(&Instruction::LocalTee(12));
-    f.instruction(&Instruction::I64Or);
-
-    f.instruction(&Instruction::LocalGet(11));
-    f.instruction(&Instruction::LocalGet(13));
-    f.instruction(&Instruction::I64Add);
-    f.instruction(&Instruction::LocalGet(12));
-    f.instruction(&Instruction::LocalGet(13));
-    f.instruction(&Instruction::I64Add);
-    f.instruction(&Instruction::I64And);
-    f.instruction(&Instruction::LocalGet(14));
-    f.instruction(&Instruction::I64Xor);
-    f.instruction(&Instruction::I64Or);
-    f.instruction(&Instruction::LocalGet(14));
-    f.instruction(&Instruction::I64And);
-    f.instruction(&Instruction::I64Const(0));
-    f.instruction(&Instruction::I64Ne);
-    f.instruction(&Instruction::BrIf(1));
-
-    f.instruction(&Instruction::LocalGet(2));
-    f.instruction(&Instruction::I32Const(16));
-    f.instruction(&Instruction::I32Add);
-    f.instruction(&Instruction::LocalSet(2));
-    f.instruction(&Instruction::Br(0));
-    f.instruction(&Instruction::End);
-    f.instruction(&Instruction::End);
-
-    // 8B tail SWAR (runs at most once before hitting `\r\n`)
-    f.instruction(&Instruction::LocalGet(2));
-    f.instruction(&Instruction::I32Const(8));
-    f.instruction(&Instruction::I32Add);
-    f.instruction(&Instruction::LocalGet(3));
-    f.instruction(&Instruction::I32LeU);
-    f.instruction(&Instruction::If(BlockType::Empty));
-    f.instruction(&Instruction::LocalGet(2));
-    f.instruction(&Instruction::I64Load(mem0(0)));
-    f.instruction(&Instruction::LocalTee(11));
-    f.instruction(&Instruction::LocalGet(13));
-    f.instruction(&Instruction::I64Add);
-    f.instruction(&Instruction::LocalGet(14));
-    f.instruction(&Instruction::I64Xor);
-    f.instruction(&Instruction::LocalGet(11));
-    f.instruction(&Instruction::I64Or);
-    f.instruction(&Instruction::LocalGet(14));
-    f.instruction(&Instruction::I64And);
-    f.instruction(&Instruction::I64Eqz);
-    f.instruction(&Instruction::If(BlockType::Empty));
-    f.instruction(&Instruction::LocalGet(2));
-    f.instruction(&Instruction::I32Const(8));
-    f.instruction(&Instruction::I32Add);
-    f.instruction(&Instruction::LocalSet(2));
-    f.instruction(&Instruction::End);
-    f.instruction(&Instruction::End);
-
-    // Tight byte loop scanning remaining <= 7 bytes until `\r\n` (ZERO SWAR retries!)
-    f.instruction(&Instruction::Loop(BlockType::Empty)); // $byte_loop
-    f.instruction(&Instruction::LocalGet(2));
-    f.instruction(&Instruction::LocalGet(3));
+/// Emits the inline byte handler for a single interesting byte at `loc_p` (index `9` or `2`):
+/// handles `p < line_start` (verified `\n` of `\r\n`), `\r\n` header validation, printable bytes
+/// (with optional fused short-literal check), HTAB in header values, and fail-closed DENY on any
+/// bare CR/LF/control byte.
+///
+/// `break_done_depth` is the branch depth to break out to `$done` on empty line `\r\n\r\n`.
+/// When `fast_crlf_bad_loc` is `Some(loc_bad)`, the caller guarantees `loc_p + 1 < end` so
+/// `\r\n` is validated in a single `i32.load16_u == 0x0A0D` check (zero second load/bounds check)
+/// and the adjacent `\n` bit in `loc_bad` is cleared via a second `bad &= bad - 1` (which is an
+/// exact no-op `0 & -1 = 0` when `\r` was at byte 7)!
+#[allow(clippy::too_many_arguments)]
+fn emit_http_interesting_byte_handler(
+    f: &mut Function,
+    loc_p: u32,
+    deny: i32,
+    forbid_trailing_deny: Option<u16>,
+    fused_short_lits: Option<&FusedHttpShortLits>,
+    fast_crlf_bad_loc: Option<u32>,
+    loc_cl_val: u32,
+    loc_saw_empty: u32,
+    loc_scan_p: u32,
+    loc_scan_end: u32,
+    loc_saw_lit: u32,
+    loc_lit_k: u32,
+    loc_lit_b: u32,
+    loc_body_start: u32,
+    break_done_depth: u32,
+) {
+    // Skip verified `\n` immediately following a `\r` (`p < line_start`).
+    f.instruction(&Instruction::LocalGet(loc_p));
+    f.instruction(&Instruction::LocalGet(4)); // line_start
     f.instruction(&Instruction::I32GeU);
     f.instruction(&Instruction::If(BlockType::Empty));
-    // Reached EOF mid-line without `\r\n` terminator -> DENY!
-    f.instruction(&Instruction::I32Const(deny));
-    f.instruction(&Instruction::Return);
-    f.instruction(&Instruction::End);
 
-    f.instruction(&Instruction::LocalGet(2));
-    f.instruction(&Instruction::I32Load8U(mem0(0)));
-    f.instruction(&Instruction::LocalTee(8));
+    if fast_crlf_bad_loc.is_some() {
+        // `loc_p + 1 < end` guaranteed: validate `\r\n` (`0x0A0D` LE) in ONE load and ONE compare!
+        f.instruction(&Instruction::LocalGet(loc_p));
+        f.instruction(&Instruction::I32Load16U(mem0(0)));
+        f.instruction(&Instruction::LocalTee(8));
+        f.instruction(&Instruction::I32Const(0x0A0D));
+        f.instruction(&Instruction::I32Eq);
+        f.instruction(&Instruction::If(BlockType::Empty));
+    } else {
+        f.instruction(&Instruction::LocalGet(loc_p));
+        f.instruction(&Instruction::I32Load8U(mem0(0)));
+        f.instruction(&Instruction::LocalTee(8));
 
-    // Printable ASCII (>= 0x20): advance inside $byte_loop
-    f.instruction(&Instruction::I32Const(0x20));
-    f.instruction(&Instruction::I32GeU);
-    f.instruction(&Instruction::If(BlockType::Empty));
-    f.instruction(&Instruction::LocalGet(2));
-    f.instruction(&Instruction::I32Const(1));
-    f.instruction(&Instruction::I32Add);
-    f.instruction(&Instruction::LocalSet(2));
-    f.instruction(&Instruction::Br(1)); // -> $byte_loop
-    f.instruction(&Instruction::End);
+        // CR (`0x0D`): validate `\r\n` and inspect completed line `[line_start .. p)`!
+        f.instruction(&Instruction::I32Const(0x0D));
+        f.instruction(&Instruction::I32Eq);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::LocalGet(loc_p));
+        f.instruction(&Instruction::I32Const(1));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::LocalGet(3));
+        f.instruction(&Instruction::I32GeU);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(deny));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+        f.instruction(&Instruction::LocalGet(loc_p));
+        f.instruction(&Instruction::I32Load8U(mem0(1)));
+        f.instruction(&Instruction::I32Const(0x0A));
+        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(deny));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+    }
 
-    // CR (`0x0D`): validate `\r\n`, then O(1) header check!
-    f.instruction(&Instruction::LocalGet(8));
-    f.instruction(&Instruction::I32Const(0x0D));
-    f.instruction(&Instruction::I32Eq);
+    f.instruction(&Instruction::LocalGet(5)); // line_num
+    f.instruction(&Instruction::I32Eqz);
     f.instruction(&Instruction::If(BlockType::Empty));
-    f.instruction(&Instruction::LocalGet(2));
-    f.instruction(&Instruction::I32Const(1));
-    f.instruction(&Instruction::I32Add);
-    f.instruction(&Instruction::LocalGet(3));
-    f.instruction(&Instruction::I32GeU);
-    f.instruction(&Instruction::If(BlockType::Empty));
-    f.instruction(&Instruction::I32Const(deny));
-    f.instruction(&Instruction::Return);
-    f.instruction(&Instruction::End);
-    f.instruction(&Instruction::LocalGet(2));
-    f.instruction(&Instruction::I32Load8U(mem0(1)));
-    f.instruction(&Instruction::I32Const(0x0A));
-    f.instruction(&Instruction::I32Ne);
-    f.instruction(&Instruction::If(BlockType::Empty));
-    f.instruction(&Instruction::I32Const(deny));
-    f.instruction(&Instruction::Return);
-    f.instruction(&Instruction::End);
-
-    // line_len = p - line_start
-    f.instruction(&Instruction::LocalGet(2));
+    // Request line must be non-empty (`p != line_start`)
+    f.instruction(&Instruction::LocalGet(loc_p));
     f.instruction(&Instruction::LocalGet(4));
-    f.instruction(&Instruction::I32Sub);
-    f.instruction(&Instruction::LocalSet(9));
-
-    f.instruction(&Instruction::LocalGet(5));
-    f.instruction(&Instruction::I32Eqz);
-    f.instruction(&Instruction::If(BlockType::Empty));
-    // Request line must be non-empty
-    f.instruction(&Instruction::LocalGet(9));
-    f.instruction(&Instruction::I32Eqz);
+    f.instruction(&Instruction::I32Eq);
     f.instruction(&Instruction::If(BlockType::Empty));
     f.instruction(&Instruction::I32Const(deny));
     f.instruction(&Instruction::Return);
@@ -1108,13 +1334,25 @@ fn build_http_smuggling_checker(
     f.instruction(&Instruction::I32Const(1));
     f.instruction(&Instruction::LocalSet(5));
     f.instruction(&Instruction::Else);
-    // Empty line `\r\n\r\n` -> keep `p` at `\r\n` (so fused body obs-fold also catches
-    // `\r\n\r\n ` / `\r\n\r\n\t`) and break to `$done`!
-    f.instruction(&Instruction::LocalGet(9));
-    f.instruction(&Instruction::I32Eqz);
+    // Empty line `\r\n\r\n` (`p == line_start`) -> set `local 2 = p` (at `\r` for obs-fold & trailing check) and break to `$done`!
+    f.instruction(&Instruction::LocalGet(loc_p));
+    f.instruction(&Instruction::LocalGet(4));
+    f.instruction(&Instruction::I32Eq);
     f.instruction(&Instruction::If(BlockType::Empty));
-    // depth: If(empty)->Else->If(CR)->$byte_loop->$line_loop->$done = 5
-    f.instruction(&Instruction::Br(5));
+    f.instruction(&Instruction::LocalGet(loc_p));
+    f.instruction(&Instruction::LocalSet(2));
+    if forbid_trailing_deny.is_some() {
+        f.instruction(&Instruction::I32Const(1));
+        f.instruction(&Instruction::LocalSet(loc_saw_empty));
+    }
+    if fused_short_lits.is_some() {
+        f.instruction(&Instruction::LocalGet(loc_p));
+        f.instruction(&Instruction::I32Const(2));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::LocalSet(loc_body_start));
+    }
+    // depth inside: If(empty) -> Else -> If(CR) -> If(p>=line_start) = +4 above outer context!
+    f.instruction(&Instruction::Br(break_done_depth + 4));
     f.instruction(&Instruction::End);
 
     // O(1) first-byte check: reject obs-fold (` ` / `\t`) and fast-filter CL (`c`) / TE (`t`)
@@ -1135,13 +1373,15 @@ fn build_http_smuggling_checker(
     f.instruction(&Instruction::I32Or);
     f.instruction(&Instruction::LocalTee(10));
 
-    // Starts with 'c'/'C' and line_len >= 15 -> check `content-length`!
+    // Starts with 'c'/'C' -> check `content-length`!
     f.instruction(&Instruction::I32Const(i32::from(b'c')));
     f.instruction(&Instruction::I32Eq);
-    f.instruction(&Instruction::LocalGet(9));
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::LocalGet(loc_p));
+    f.instruction(&Instruction::LocalGet(4));
+    f.instruction(&Instruction::I32Sub);
     f.instruction(&Instruction::I32Const(15));
     f.instruction(&Instruction::I32GeU);
-    f.instruction(&Instruction::I32And);
     f.instruction(&Instruction::If(BlockType::Empty));
     let cl_lo = u64::from_le_bytes(*b"content-") as i64;
     let cl_mid = u32::from_le_bytes(*b"leng") as i32;
@@ -1167,7 +1407,7 @@ fn build_http_smuggling_checker(
     f.instruction(&Instruction::I32Eq);
     f.instruction(&Instruction::I32And);
     f.instruction(&Instruction::If(BlockType::Empty));
-    // Byte 14 MUST be `:` (reject `Content-Length : 4` OWS smuggling!)
+    // Byte 14 MUST be `:`
     f.instruction(&Instruction::LocalGet(4));
     f.instruction(&Instruction::I32Load8U(mem0(14)));
     f.instruction(&Instruction::I32Const(0x3A));
@@ -1190,17 +1430,123 @@ fn build_http_smuggling_checker(
     f.instruction(&Instruction::I32Const(deny));
     f.instruction(&Instruction::Return);
     f.instruction(&Instruction::End);
-    f.instruction(&Instruction::End);
-    f.instruction(&Instruction::End);
-
-    // Starts with 't'/'T' and line_len >= 18 -> check `transfer-encoding`!
+    if forbid_trailing_deny.is_some() {
+        f.instruction(&Instruction::LocalGet(4));
+        f.instruction(&Instruction::I32Const(15));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::LocalSet(loc_scan_p));
+        f.instruction(&Instruction::LocalGet(loc_p));
+        f.instruction(&Instruction::LocalSet(loc_scan_end));
+        // Trim leading SP/HTAB
+        f.instruction(&Instruction::Block(BlockType::Empty));
+        f.instruction(&Instruction::Loop(BlockType::Empty));
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::LocalGet(loc_scan_end));
+        f.instruction(&Instruction::I32GeU);
+        f.instruction(&Instruction::BrIf(1));
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::I32Load8U(mem0(0)));
+        f.instruction(&Instruction::LocalTee(8));
+        f.instruction(&Instruction::I32Const(0x20));
+        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::LocalGet(8));
+        f.instruction(&Instruction::I32Const(0x09));
+        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::I32And);
+        f.instruction(&Instruction::BrIf(1));
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::I32Const(1));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::LocalSet(loc_scan_p));
+        f.instruction(&Instruction::Br(0));
+        f.instruction(&Instruction::End);
+        f.instruction(&Instruction::End);
+        // Trim trailing SP/HTAB
+        f.instruction(&Instruction::Block(BlockType::Empty));
+        f.instruction(&Instruction::Loop(BlockType::Empty));
+        f.instruction(&Instruction::LocalGet(loc_scan_end));
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::I32LeU);
+        f.instruction(&Instruction::BrIf(1));
+        f.instruction(&Instruction::LocalGet(loc_scan_end));
+        f.instruction(&Instruction::I32Const(1));
+        f.instruction(&Instruction::I32Sub);
+        f.instruction(&Instruction::I32Load8U(mem0(0)));
+        f.instruction(&Instruction::LocalTee(8));
+        f.instruction(&Instruction::I32Const(0x20));
+        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::LocalGet(8));
+        f.instruction(&Instruction::I32Const(0x09));
+        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::I32And);
+        f.instruction(&Instruction::BrIf(1));
+        f.instruction(&Instruction::LocalGet(loc_scan_end));
+        f.instruction(&Instruction::I32Const(1));
+        f.instruction(&Instruction::I32Sub);
+        f.instruction(&Instruction::LocalSet(loc_scan_end));
+        f.instruction(&Instruction::Br(0));
+        f.instruction(&Instruction::End);
+        f.instruction(&Instruction::End);
+        // Must have >= 1 decimal digit
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::LocalGet(loc_scan_end));
+        f.instruction(&Instruction::I32GeU);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(deny));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+        f.instruction(&Instruction::I32Const(0));
+        f.instruction(&Instruction::LocalSet(loc_cl_val));
+        f.instruction(&Instruction::Block(BlockType::Empty));
+        f.instruction(&Instruction::Loop(BlockType::Empty));
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::LocalGet(loc_scan_end));
+        f.instruction(&Instruction::I32GeU);
+        f.instruction(&Instruction::BrIf(1));
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::I32Load8U(mem0(0)));
+        f.instruction(&Instruction::I32Const(i32::from(b'0')));
+        f.instruction(&Instruction::I32Sub);
+        f.instruction(&Instruction::LocalTee(8));
+        f.instruction(&Instruction::I32Const(9));
+        f.instruction(&Instruction::I32GtU);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(deny));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+        f.instruction(&Instruction::LocalGet(loc_cl_val));
+        f.instruction(&Instruction::I32Const(10));
+        f.instruction(&Instruction::I32Mul);
+        f.instruction(&Instruction::LocalGet(8));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::LocalTee(loc_cl_val));
+        f.instruction(&Instruction::I32Const(1_048_576));
+        f.instruction(&Instruction::I32GtU);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(deny));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::I32Const(1));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::LocalSet(loc_scan_p));
+        f.instruction(&Instruction::Br(0));
+        f.instruction(&Instruction::End);
+        f.instruction(&Instruction::End);
+    }
+    f.instruction(&Instruction::End); // end if content-length
+    f.instruction(&Instruction::End); // end if line_len >= 15
+    f.instruction(&Instruction::Else);
+    // Starts with 't'/'T' -> check `transfer-encoding`!
     f.instruction(&Instruction::LocalGet(10));
     f.instruction(&Instruction::I32Const(i32::from(b't')));
     f.instruction(&Instruction::I32Eq);
-    f.instruction(&Instruction::LocalGet(9));
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::LocalGet(loc_p));
+    f.instruction(&Instruction::LocalGet(4));
+    f.instruction(&Instruction::I32Sub);
     f.instruction(&Instruction::I32Const(18));
     f.instruction(&Instruction::I32GeU);
-    f.instruction(&Instruction::I32And);
     f.instruction(&Instruction::If(BlockType::Empty));
     let te_lo = u64::from_le_bytes(*b"transfer") as i64;
     let te_hi = u64::from_le_bytes(*b"-encodin") as i64;
@@ -1225,7 +1571,6 @@ fn build_http_smuggling_checker(
     f.instruction(&Instruction::I32Eq);
     f.instruction(&Instruction::I32And);
     f.instruction(&Instruction::If(BlockType::Empty));
-    // Byte 17 MUST be `:` (reject `Transfer-Encoding : chunked` OWS smuggling!)
     f.instruction(&Instruction::LocalGet(4));
     f.instruction(&Instruction::I32Load8U(mem0(17)));
     f.instruction(&Instruction::I32Const(0x3A));
@@ -1248,20 +1593,145 @@ fn build_http_smuggling_checker(
     f.instruction(&Instruction::I32Const(deny));
     f.instruction(&Instruction::Return);
     f.instruction(&Instruction::End);
-    f.instruction(&Instruction::End);
-    f.instruction(&Instruction::End);
-
+    f.instruction(&Instruction::End); // end if transfer-encoding
+    f.instruction(&Instruction::End); // end if line_len >= 18
+    f.instruction(&Instruction::End); // end if first_lo == 't'
+    f.instruction(&Instruction::End); // end if first_lo == 'c' / else
     f.instruction(&Instruction::End); // end if line_num == 0 / else
 
-    // Advance past \r\n and jump to $line_loop
-    f.instruction(&Instruction::LocalGet(2));
+    // Next line starts at `loc_p + 2` (right after `\r\n`)!
+    f.instruction(&Instruction::LocalGet(loc_p));
     f.instruction(&Instruction::I32Const(2));
     f.instruction(&Instruction::I32Add);
-    f.instruction(&Instruction::LocalSet(2));
-    f.instruction(&Instruction::Br(2)); // -> $line_loop
-    f.instruction(&Instruction::End); // end If(CR)
+    f.instruction(&Instruction::LocalSet(4));
+    // Eliminate 7/8 of `\n` loop iterations: for `\r` at byte `k < 7`, the lowest remaining bit
+    // of `bad` is guaranteed to be `\n` at byte `k + 1` (and if `k == 7`, `bad` is already `0`,
+    // so `0 & -1 == 0` is an exact no-op!).
+    if let Some(loc_bad) = fast_crlf_bad_loc {
+        f.instruction(&Instruction::LocalGet(loc_bad));
+        f.instruction(&Instruction::LocalGet(loc_bad));
+        f.instruction(&Instruction::I64Const(1));
+        f.instruction(&Instruction::I64Sub);
+        f.instruction(&Instruction::I64And);
+        f.instruction(&Instruction::LocalSet(loc_bad));
+    }
+    f.instruction(&Instruction::Else);
 
-    // HTAB (`0x09`) allowed inside header value (p > line_start && line_num > 0); bare LF / control chars -> DENY!
+    // Extract single byte `b = mem[loc_p]` when `local 8` came from `i32.load16_u`.
+    if fast_crlf_bad_loc.is_some() {
+        f.instruction(&Instruction::LocalGet(8));
+        f.instruction(&Instruction::I32Const(0xFF));
+        f.instruction(&Instruction::I32And);
+        f.instruction(&Instruction::LocalTee(8));
+    } else {
+        f.instruction(&Instruction::LocalGet(8));
+    }
+
+    // Not `\r\n`: check printable / obs-text (`>= 0x20`)
+    f.instruction(&Instruction::I32Const(0x20));
+    f.instruction(&Instruction::I32GeU);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    if let Some(fl) = fused_short_lits {
+        f.instruction(&Instruction::LocalGet(loc_saw_lit));
+        f.instruction(&Instruction::I32Eqz);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::LocalGet(8));
+        if fl.case_insensitive {
+            f.instruction(&Instruction::LocalTee(loc_lit_b));
+            f.instruction(&Instruction::I32Const(0x41));
+            f.instruction(&Instruction::I32Sub);
+            f.instruction(&Instruction::I32Const(25));
+            f.instruction(&Instruction::I32LeU);
+            f.instruction(&Instruction::If(BlockType::Empty));
+            f.instruction(&Instruction::LocalGet(loc_lit_b));
+            f.instruction(&Instruction::I32Const(0x20));
+            f.instruction(&Instruction::I32Or);
+            f.instruction(&Instruction::LocalSet(loc_lit_b));
+            f.instruction(&Instruction::End);
+        } else {
+            f.instruction(&Instruction::LocalSet(loc_lit_b));
+        }
+
+        for &(lit_addr, lit_len, first_byte) in &fl.lit_addrs {
+            f.instruction(&Instruction::LocalGet(loc_lit_b));
+            f.instruction(&Instruction::I32Const(i32::from(first_byte)));
+            f.instruction(&Instruction::I32Eq);
+            f.instruction(&Instruction::If(BlockType::Empty));
+            f.instruction(&Instruction::LocalGet(loc_p));
+            f.instruction(&Instruction::I32Const(lit_len as i32));
+            f.instruction(&Instruction::I32Add);
+            f.instruction(&Instruction::LocalGet(3));
+            f.instruction(&Instruction::I32LeU);
+            f.instruction(&Instruction::If(BlockType::Empty));
+            if lit_len <= 1 {
+                f.instruction(&Instruction::I32Const(1));
+                f.instruction(&Instruction::LocalSet(loc_saw_lit));
+            } else {
+                f.instruction(&Instruction::I32Const(1));
+                f.instruction(&Instruction::LocalSet(loc_lit_k));
+                f.instruction(&Instruction::Block(BlockType::Empty));
+                f.instruction(&Instruction::Loop(BlockType::Empty));
+                f.instruction(&Instruction::LocalGet(loc_lit_k));
+                f.instruction(&Instruction::I32Const(lit_len as i32));
+                f.instruction(&Instruction::I32GeU);
+                f.instruction(&Instruction::If(BlockType::Empty));
+                f.instruction(&Instruction::I32Const(1));
+                f.instruction(&Instruction::LocalSet(loc_saw_lit));
+                f.instruction(&Instruction::Br(2));
+                f.instruction(&Instruction::End);
+
+                f.instruction(&Instruction::LocalGet(loc_p));
+                f.instruction(&Instruction::LocalGet(loc_lit_k));
+                f.instruction(&Instruction::I32Add);
+                f.instruction(&Instruction::I32Load8U(mem0(0)));
+                if fl.case_insensitive {
+                    f.instruction(&Instruction::LocalTee(loc_lit_b));
+                    f.instruction(&Instruction::I32Const(0x41));
+                    f.instruction(&Instruction::I32Sub);
+                    f.instruction(&Instruction::I32Const(25));
+                    f.instruction(&Instruction::I32LeU);
+                    f.instruction(&Instruction::If(BlockType::Result(ValType::I32)));
+                    f.instruction(&Instruction::LocalGet(loc_lit_b));
+                    f.instruction(&Instruction::I32Const(0x20));
+                    f.instruction(&Instruction::I32Or);
+                    f.instruction(&Instruction::Else);
+                    f.instruction(&Instruction::LocalGet(loc_lit_b));
+                    f.instruction(&Instruction::End);
+                }
+                f.instruction(&Instruction::LocalGet(loc_lit_k));
+                f.instruction(&Instruction::I32Load8U(mem0(u64::from(lit_addr))));
+                f.instruction(&Instruction::I32Ne);
+                f.instruction(&Instruction::BrIf(1));
+
+                f.instruction(&Instruction::LocalGet(loc_lit_k));
+                f.instruction(&Instruction::I32Const(1));
+                f.instruction(&Instruction::I32Add);
+                f.instruction(&Instruction::LocalSet(loc_lit_k));
+                f.instruction(&Instruction::Br(0));
+                f.instruction(&Instruction::End);
+                f.instruction(&Instruction::End);
+                if fl.case_insensitive && fl.lit_addrs.len() > 1 {
+                    f.instruction(&Instruction::LocalGet(8));
+                    f.instruction(&Instruction::LocalTee(loc_lit_b));
+                    f.instruction(&Instruction::I32Const(0x41));
+                    f.instruction(&Instruction::I32Sub);
+                    f.instruction(&Instruction::I32Const(25));
+                    f.instruction(&Instruction::I32LeU);
+                    f.instruction(&Instruction::If(BlockType::Empty));
+                    f.instruction(&Instruction::LocalGet(loc_lit_b));
+                    f.instruction(&Instruction::I32Const(0x20));
+                    f.instruction(&Instruction::I32Or);
+                    f.instruction(&Instruction::LocalSet(loc_lit_b));
+                    f.instruction(&Instruction::End);
+                }
+            }
+            f.instruction(&Instruction::End);
+            f.instruction(&Instruction::End);
+        }
+        f.instruction(&Instruction::End);
+    }
+    f.instruction(&Instruction::Else);
+    // HTAB (`0x09`) allowed inside header value (`line_num > 0 && p > line_start`); else DENY!
     f.instruction(&Instruction::LocalGet(8));
     f.instruction(&Instruction::I32Const(0x09));
     f.instruction(&Instruction::I32Eq);
@@ -1269,24 +1739,278 @@ fn build_http_smuggling_checker(
     f.instruction(&Instruction::I32Const(0));
     f.instruction(&Instruction::I32GtU);
     f.instruction(&Instruction::I32And);
-    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::LocalGet(loc_p));
     f.instruction(&Instruction::LocalGet(4));
     f.instruction(&Instruction::I32GtU);
     f.instruction(&Instruction::I32And);
+    f.instruction(&Instruction::I32Eqz);
     f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+    f.instruction(&Instruction::End); // end If(b >= 0x20) / Else
+    f.instruction(&Instruction::End); // end If(b == 0x0D) / Else
+    f.instruction(&Instruction::End); // end If(loc_p >= line_start)
+}
+
+/// Emits ultra-fast zero-overshoot single-pass 8-byte word-streaming SWAR HTTP/1.1 smuggling
+/// checker (CL.TE, TE.CL, duplicate CL/TE, bare CR/LF, obs-fold, whitespace before `:` on CL/TE,
+/// control chars) using `bad &= bad - 1` bit clearing so every byte is loaded and masked strictly
+/// ONCE across all 180+ headers at `8 KiB`!
+///
+/// When `forbid_trailing_deny` is `Some(td)`, additionally parses the exact `Content-Length`
+/// value (or strict chunked framing when `Transfer-Encoding` is set) and rejects ANY trailing
+/// smuggled bytes or truncated body with `td`!
+///
+/// When `check_body_obs_fold` is true (loop fusion with `DenyPattern(CrlfObsFold)`), any
+/// remaining body bytes after `\r\n\r\n` are also scanned for `\r\n[ \t]` in the same pass.
+///
+/// When `fused_short_lits` is `Some`, scans short ASCII literal patterns (such as path traversal
+/// `../` | `%2e%2e`) inside the exact same word-streaming SWAR pass while preserving exact rule
+/// deny-code priority via a deferred match flag!
+fn build_http_smuggling_checker(
+    deny_code: u16,
+    check_body_obs_fold: bool,
+    forbid_trailing_deny: Option<u16>,
+    fused_short_lits: Option<&FusedHttpShortLits>,
+    secondary: bool,
+) -> Function {
+    // params: 0 = ptr, 1 = len
+    // i32 locals (9 base: 2..=10):
+    //   2 = wp (8-byte word cursor, also holds empty-line `\r` pos after `$done`),
+    //   3 = end, 4 = line_start, 5 = line_num,
+    //   6 = cl_count, 7 = te_count, 8 = b, 9 = hit_p (current interesting byte pos), 10 = first_lo
+    // i64 locals (6: 11..=16):
+    //   11 = w0, 12 = w1 (unused in header loop, used in body obs-fold),
+    //   13 = cE0 (reused as -1 in body obs-fold scan), 14 = c80,
+    //   15 = bad (reused as c0d in body obs-fold scan), 16 = c01
+    // extra i32 locals (starting at 17):
+    //   17 = next_wp
+    //   if forbid_trailing_deny.is_some() (5): cl_val, saw_empty, scan_p, scan_end, digits
+    //   if fused_short_lits.is_some() (4): saw_lit, lit_k, lit_b, body_start
+    let i64_locals: u32 = 6;
+    let loc_next_wp: u32 = 11 + i64_locals; // 17
+    let extra_base: u32 = loc_next_wp + 1; // 18
+    let loc_cl_val = extra_base;
+    let loc_saw_empty = extra_base + 1;
+    let loc_scan_p = extra_base + 2;
+    let loc_scan_end = extra_base + 3;
+    let loc_digits = extra_base + 4;
+    let lit_base: u32 = extra_base + if forbid_trailing_deny.is_some() { 5 } else { 0 };
+    let loc_saw_lit = lit_base;
+    let loc_lit_k = lit_base + 1;
+    let loc_lit_b = lit_base + 2;
+    let loc_body_start = lit_base + 3;
+
+    let mut extra_i32_count = 1u32; // loc_next_wp
+    if forbid_trailing_deny.is_some() {
+        extra_i32_count += 5;
+    }
+    if fused_short_lits.is_some() {
+        extra_i32_count += 4;
+    }
+    let locals_decl: Vec<(u32, ValType)> = vec![
+        (9, ValType::I32),
+        (i64_locals, ValType::I64),
+        (extra_i32_count, ValType::I32),
+    ];
+    let mut f = Function::new(locals_decl);
+    let deny = i32::from(deny_code);
+
+    f.instruction(&Instruction::LocalGet(0));
+    f.instruction(&Instruction::LocalTee(2));
+    f.instruction(&Instruction::LocalSet(4)); // line_start = ptr
+    f.instruction(&Instruction::LocalGet(0));
+    f.instruction(&Instruction::LocalGet(1));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalSet(3)); // end = ptr + len
+
+    f.instruction(&Instruction::I64Const(0x2020_2020_2020_2020_u64 as i64));
+    f.instruction(&Instruction::LocalSet(13));
+    f.instruction(&Instruction::I64Const(0x8080_8080_8080_8080_u64 as i64));
+    f.instruction(&Instruction::LocalSet(14));
+    f.instruction(&Instruction::I64Const(0x0101_0101_0101_0101_u64 as i64));
+    f.instruction(&Instruction::LocalSet(16));
+    if fused_short_lits.is_some() {
+        f.instruction(&Instruction::LocalGet(3));
+        f.instruction(&Instruction::LocalSet(loc_body_start));
+    }
+
+    f.instruction(&Instruction::Block(BlockType::Empty)); // $done
+
+    // Flat zero-overshoot 16-byte word-pair streaming loop: every 8-byte word loaded strictly ONCE,
+    // guarantees `wp + 16 < end` (`I32GeU` exit) so `hit_p + 1 < end` holds for every hit byte!
+    f.instruction(&Instruction::Block(BlockType::Empty)); // $tail_enter
+    f.instruction(&Instruction::Loop(BlockType::Empty)); // $word_loop
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::I32Const(16));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalTee(loc_next_wp));
+    f.instruction(&Instruction::LocalGet(3));
+    f.instruction(&Instruction::I32GeU);
+    f.instruction(&Instruction::BrIf(1)); // -> $tail_enter
+
+    // First 8-byte word `w0 = mem64[wp + 0]` -> unmasked `m0` in local 15
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::I64Load(mem0(0)));
+    if fused_short_lits.is_some() {
+        f.instruction(&Instruction::LocalTee(11));
+    }
+    emit_http_word_mask_from_stack(&mut f, 11, fused_short_lits);
+    f.instruction(&Instruction::LocalTee(15)); // m0
+
+    // Second 8-byte word `w1 = mem64[wp + 8]` -> unmasked `m1` in local 12
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::I64Load(mem0(8)));
+    if fused_short_lits.is_some() {
+        f.instruction(&Instruction::LocalTee(11));
+    }
+    emit_http_word_mask_from_stack(&mut f, 11, fused_short_lits);
+    f.instruction(&Instruction::LocalTee(12)); // m1
+
+    // Single fast-skip check for all 16 bytes: `((m0 | m1) & c80) == 0`!
+    f.instruction(&Instruction::I64Or);
+    f.instruction(&Instruction::LocalGet(14)); // c80
+    f.instruction(&Instruction::I64And);
+    f.instruction(&Instruction::I64Eqz);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::LocalGet(loc_next_wp));
+    f.instruction(&Instruction::LocalSet(2));
+    f.instruction(&Instruction::Br(1)); // -> $word_loop
+    f.instruction(&Instruction::End);
+
+    // Dirty 16-byte chunk: mask both halves and drain without duplicating `$hit_loop`!
+    f.instruction(&Instruction::LocalGet(15));
+    f.instruction(&Instruction::LocalGet(14));
+    f.instruction(&Instruction::I64And);
+    f.instruction(&Instruction::LocalTee(15)); // bad0
+    f.instruction(&Instruction::LocalGet(12));
+    f.instruction(&Instruction::LocalGet(14));
+    f.instruction(&Instruction::I64And);
+    f.instruction(&Instruction::LocalSet(12)); // bad1
+                                               // If bad0 == 0, jump straight to second half (`wp += 8; bad = bad1; bad1 = 0`).
+    f.instruction(&Instruction::I64Eqz);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::I32Const(8));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalSet(2));
+    f.instruction(&Instruction::LocalGet(12));
+    f.instruction(&Instruction::LocalSet(15));
+    f.instruction(&Instruction::I64Const(0));
+    f.instruction(&Instruction::LocalSet(12));
+    f.instruction(&Instruction::End);
+
+    // Drain every set bit in `local 15` (`bad`) using `bad &= bad - 1`, then switch to `local 12`!
+    f.instruction(&Instruction::Loop(BlockType::Empty)); // $hit_loop
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::LocalGet(15));
+    f.instruction(&Instruction::I64Ctz);
+    f.instruction(&Instruction::I32WrapI64);
+    f.instruction(&Instruction::I32Const(3));
+    f.instruction(&Instruction::I32ShrU);
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalSet(9)); // hit_p = wp + (ctz(bad) >> 3)
+
+    // Clear lowest set bit: `bad = bad & (bad - 1)`.
+    f.instruction(&Instruction::LocalGet(15));
+    f.instruction(&Instruction::LocalGet(15));
+    f.instruction(&Instruction::I64Const(1));
+    f.instruction(&Instruction::I64Sub);
+    f.instruction(&Instruction::I64And);
+    f.instruction(&Instruction::LocalSet(15));
+
+    // depth to $done from inside $hit_loop: $hit_loop (0) -> $word_loop (1) -> $tail_enter (2) -> $done (3)
+    emit_http_interesting_byte_handler(
+        &mut f,
+        9,
+        deny,
+        forbid_trailing_deny,
+        fused_short_lits,
+        Some(15),
+        loc_cl_val,
+        loc_saw_empty,
+        loc_scan_p,
+        loc_scan_end,
+        loc_saw_lit,
+        loc_lit_k,
+        loc_lit_b,
+        loc_body_start,
+        3,
+    );
+
+    f.instruction(&Instruction::LocalGet(15));
+    f.instruction(&Instruction::I64Eqz);
+    f.instruction(&Instruction::I32Eqz);
+    f.instruction(&Instruction::BrIf(0)); // -> $hit_loop
+
+    // Finished first 8-byte half: if second half (`local 12`) has hits, switch to `wp + 8`!
+    f.instruction(&Instruction::LocalGet(12));
+    f.instruction(&Instruction::I64Eqz);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::Else);
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::I32Const(8));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalSet(2));
+    f.instruction(&Instruction::LocalGet(12));
+    f.instruction(&Instruction::LocalSet(15));
+    f.instruction(&Instruction::I64Const(0));
+    f.instruction(&Instruction::LocalSet(12));
+    f.instruction(&Instruction::Br(1)); // -> $hit_loop
+    f.instruction(&Instruction::End);
+    f.instruction(&Instruction::End); // end $hit_loop
+
+    f.instruction(&Instruction::LocalGet(loc_next_wp));
+    f.instruction(&Instruction::LocalSet(2));
+    f.instruction(&Instruction::Br(0)); // -> $word_loop
+    f.instruction(&Instruction::End); // end $word_loop
+    f.instruction(&Instruction::End); // end $tail_enter
+
+    // Remaining 0..15 tail bytes `[wp .. end)`
+    f.instruction(&Instruction::Block(BlockType::Empty)); // $tail_done
+    f.instruction(&Instruction::Loop(BlockType::Empty)); // $tail_loop
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::LocalGet(3));
+    f.instruction(&Instruction::I32GeU);
+    f.instruction(&Instruction::BrIf(1)); // -> $tail_done
+
+    // depth to $done from inside $tail_loop: $tail_loop (0) -> $tail_done (1) -> $done (2)
+    emit_http_interesting_byte_handler(
+        &mut f,
+        2,
+        deny,
+        forbid_trailing_deny,
+        fused_short_lits,
+        None,
+        loc_cl_val,
+        loc_saw_empty,
+        loc_scan_p,
+        loc_scan_end,
+        loc_saw_lit,
+        loc_lit_k,
+        loc_lit_b,
+        loc_body_start,
+        2,
+    );
+
     f.instruction(&Instruction::LocalGet(2));
     f.instruction(&Instruction::I32Const(1));
     f.instruction(&Instruction::I32Add);
     f.instruction(&Instruction::LocalSet(2));
-    f.instruction(&Instruction::Br(1)); // -> $byte_loop
-    f.instruction(&Instruction::End);
+    f.instruction(&Instruction::Br(0)); // -> $tail_loop
+    f.instruction(&Instruction::End); // end $tail_loop
+    f.instruction(&Instruction::End); // end $tail_done
 
+    // Reached EOF without hitting `\r\n\r\n`: reject if an unterminated line remains (`line_start < end`)!
+    f.instruction(&Instruction::LocalGet(4));
+    f.instruction(&Instruction::LocalGet(3));
+    f.instruction(&Instruction::I32LtU);
+    f.instruction(&Instruction::If(BlockType::Empty));
     f.instruction(&Instruction::I32Const(deny));
     f.instruction(&Instruction::Return);
-    f.instruction(&Instruction::End); // end $byte_loop
+    f.instruction(&Instruction::End);
 
-    f.instruction(&Instruction::Br(0)); // -> $line_loop
-    f.instruction(&Instruction::End); // end $line_loop
     f.instruction(&Instruction::End); // end $done
 
     if secondary {
@@ -1303,6 +2027,205 @@ fn build_http_smuggling_checker(
         f.instruction(&Instruction::If(BlockType::Empty));
         f.instruction(&Instruction::I32Const(deny));
         f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+    }
+
+    if let Some(td) = forbid_trailing_deny {
+        let trailing_deny = i32::from(td);
+        // Headers MUST have terminated with `\r\n\r\n`
+        f.instruction(&Instruction::LocalGet(loc_saw_empty));
+        f.instruction(&Instruction::I32Eqz);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(deny));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+
+        // scan_p = p + 2 (exact start of HTTP body)
+        f.instruction(&Instruction::LocalGet(2));
+        f.instruction(&Instruction::I32Const(2));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::LocalSet(loc_scan_p));
+
+        f.instruction(&Instruction::LocalGet(7)); // te_count == 1?
+        f.instruction(&Instruction::I32Const(1));
+        f.instruction(&Instruction::I32Eq);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        // Strict HTTP/1.1 chunked framing: `<hex>\r\n<bytes>\r\n...0\r\n\r\n` ending at EXACT `end`!
+        f.instruction(&Instruction::Block(BlockType::Empty)); // $chunk_done
+        f.instruction(&Instruction::Loop(BlockType::Empty)); // $chunk_loop
+        f.instruction(&Instruction::I32Const(0));
+        f.instruction(&Instruction::LocalSet(loc_scan_end)); // reuse as chunk_size
+        f.instruction(&Instruction::I32Const(0));
+        f.instruction(&Instruction::LocalSet(loc_digits));
+        // Parse hex chunk-size digits
+        f.instruction(&Instruction::Block(BlockType::Empty)); // $hex_done
+        f.instruction(&Instruction::Loop(BlockType::Empty)); // $hex_loop
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::LocalGet(3));
+        f.instruction(&Instruction::I32GeU);
+        f.instruction(&Instruction::BrIf(1));
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::I32Load8U(mem0(0)));
+        f.instruction(&Instruction::LocalTee(8));
+        // Check '0'..='9'
+        f.instruction(&Instruction::I32Const(i32::from(b'0')));
+        f.instruction(&Instruction::I32Sub);
+        f.instruction(&Instruction::I32Const(9));
+        f.instruction(&Instruction::I32LeU);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::LocalGet(8));
+        f.instruction(&Instruction::I32Const(i32::from(b'0')));
+        f.instruction(&Instruction::I32Sub);
+        f.instruction(&Instruction::LocalSet(8));
+        f.instruction(&Instruction::Else);
+        // Check 'a'..='f' or 'A'..='F' via `| 0x20`
+        f.instruction(&Instruction::LocalGet(8));
+        f.instruction(&Instruction::I32Const(0x20));
+        f.instruction(&Instruction::I32Or);
+        f.instruction(&Instruction::I32Const(i32::from(b'a')));
+        f.instruction(&Instruction::I32Sub);
+        f.instruction(&Instruction::LocalTee(8));
+        f.instruction(&Instruction::I32Const(5));
+        f.instruction(&Instruction::I32LeU);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::LocalGet(8));
+        f.instruction(&Instruction::I32Const(10));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::LocalSet(8));
+        f.instruction(&Instruction::Else);
+        // Not a hex digit -> break $hex_done (depth: Else->Else->$hex_loop->$hex_done = 3)
+        f.instruction(&Instruction::Br(3));
+        f.instruction(&Instruction::End);
+        f.instruction(&Instruction::End);
+        // chunk_size = chunk_size * 16 + digit; cap at 65536
+        f.instruction(&Instruction::LocalGet(loc_scan_end));
+        f.instruction(&Instruction::I32Const(4));
+        f.instruction(&Instruction::I32Shl);
+        f.instruction(&Instruction::LocalGet(8));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::LocalTee(loc_scan_end));
+        f.instruction(&Instruction::I32Const(65_536));
+        f.instruction(&Instruction::I32GtU);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(trailing_deny));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+        f.instruction(&Instruction::LocalGet(loc_digits));
+        f.instruction(&Instruction::I32Const(1));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::LocalSet(loc_digits));
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::I32Const(1));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::LocalSet(loc_scan_p));
+        f.instruction(&Instruction::Br(0));
+        f.instruction(&Instruction::End); // end $hex_loop
+        f.instruction(&Instruction::End); // end $hex_done
+
+        // Require >= 1 hex digit and `\r\n`
+        f.instruction(&Instruction::LocalGet(loc_digits));
+        f.instruction(&Instruction::I32Eqz);
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::I32Const(2));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::LocalGet(3));
+        f.instruction(&Instruction::I32GtU);
+        f.instruction(&Instruction::I32Or);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(trailing_deny));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::I32Load8U(mem0(0)));
+        f.instruction(&Instruction::I32Const(0x0D));
+        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::I32Load8U(mem0(1)));
+        f.instruction(&Instruction::I32Const(0x0A));
+        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::I32Or);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(trailing_deny));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::I32Const(2));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::LocalSet(loc_scan_p));
+
+        // If chunk_size == 0: MUST end with exact `\r\n` at `end`!
+        f.instruction(&Instruction::LocalGet(loc_scan_end));
+        f.instruction(&Instruction::I32Eqz);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::I32Const(2));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::LocalGet(3));
+        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(trailing_deny));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::I32Load8U(mem0(0)));
+        f.instruction(&Instruction::I32Const(0x0D));
+        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::I32Load8U(mem0(1)));
+        f.instruction(&Instruction::I32Const(0x0A));
+        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::I32Or);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(trailing_deny));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+        f.instruction(&Instruction::Br(2)); // -> $chunk_done
+        f.instruction(&Instruction::End);
+
+        // Non-zero chunk: skip chunk_size bytes and require trailing `\r\n`
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::LocalGet(loc_scan_end));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::LocalTee(loc_scan_p));
+        f.instruction(&Instruction::I32Const(2));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::LocalGet(3));
+        f.instruction(&Instruction::I32GtU);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(trailing_deny));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::I32Load8U(mem0(0)));
+        f.instruction(&Instruction::I32Const(0x0D));
+        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::I32Load8U(mem0(1)));
+        f.instruction(&Instruction::I32Const(0x0A));
+        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::I32Or);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(trailing_deny));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::I32Const(2));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::LocalSet(loc_scan_p));
+        f.instruction(&Instruction::Br(0));
+        f.instruction(&Instruction::End); // end $chunk_loop
+        f.instruction(&Instruction::End); // end $chunk_done
+        f.instruction(&Instruction::Else);
+        // Non-chunked: exact body length `end - scan_p` MUST equal `cl_val` (0 when no CL header)!
+        f.instruction(&Instruction::LocalGet(3));
+        f.instruction(&Instruction::LocalGet(loc_scan_p));
+        f.instruction(&Instruction::I32Sub);
+        f.instruction(&Instruction::LocalGet(loc_cl_val));
+        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(trailing_deny));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
         f.instruction(&Instruction::End);
     }
 
@@ -1459,6 +2382,842 @@ fn build_http_smuggling_checker(
         f.instruction(&Instruction::End); // end $b_main
         f.instruction(&Instruction::End); // end $b_done
         f.instruction(&Instruction::End); // end If(p + 2 < end)
+    }
+
+    if let Some(fl) = fused_short_lits {
+        // Deferred fused short-literal verdict (preserves exact rule priority: HTTP smuggling,
+        // trailing bytes, and obs-fold return first before returning `fl.deny_code`!).
+        f.instruction(&Instruction::LocalGet(loc_saw_lit));
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(i32::from(fl.deny_code)));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+
+        // Scan any non-empty HTTP body `[body_start .. end)` using the SWAR body helper.
+        f.instruction(&Instruction::LocalGet(loc_body_start));
+        f.instruction(&Instruction::LocalGet(3));
+        f.instruction(&Instruction::I32LtU);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::LocalGet(loc_body_start));
+        f.instruction(&Instruction::LocalGet(3));
+        f.instruction(&Instruction::LocalGet(loc_body_start));
+        f.instruction(&Instruction::I32Sub);
+        f.instruction(&Instruction::Call(fl.body_fn_idx));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+    }
+
+    f.instruction(&Instruction::I32Const(0));
+    f.instruction(&Instruction::End);
+    f
+}
+
+/// Emits exact fixed-length checker (`len == expected_len`) synthesized when `ForbidTrailingBytes`
+/// is paired with fixed-offset binary wire rules (`RequirePrefix` / `U16Range`).
+fn build_exact_length_checker(expected_len: u32, deny_code: u16, secondary: bool) -> Function {
+    let mut f = Function::new([]);
+    if secondary {
+        f.instruction(&Instruction::LocalGet(1));
+        f.instruction(&Instruction::I32Const(expected_len as i32));
+        f.instruction(&Instruction::I32Eq);
+        f.instruction(&Instruction::If(BlockType::Result(ValType::I32)));
+        f.instruction(&Instruction::I32Const(0));
+        f.instruction(&Instruction::Else);
+        f.instruction(&Instruction::I32Const(i32::from(deny_code)));
+        f.instruction(&Instruction::End);
+        f.instruction(&Instruction::End);
+    } else {
+        f.instruction(&Instruction::LocalGet(1));
+        f.instruction(&Instruction::I32Const(expected_len as i32));
+        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(i32::from(deny_code)));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+        f.instruction(&Instruction::I32Const(0));
+        f.instruction(&Instruction::End);
+    }
+    f
+}
+
+/// Emits strict RFC 8259 JSON / JSON-RPC / MCP structural framing checker reusing CAISSON's
+/// SWAR JSON parser primitives, enforcing bounded depth, duplicate-key rejection, and exact
+/// trailing-byte rejection when `forbid_trailing_deny` is `Some`.
+fn build_json_frame_checker(
+    deny_code: u16,
+    forbid_trailing_deny: Option<u16>,
+    fn_skip_ws: u32,
+    fn_skip_val: u32,
+    secondary: bool,
+) -> Function {
+    // params: 0 = ptr, 1 = len
+    // locals: 2 = p, 3 = end, 4 = b
+    let mut f = Function::new([(3, ValType::I32)]);
+    let deny = i32::from(deny_code);
+
+    if secondary {
+        f.instruction(&Instruction::Nop);
+    }
+    f.instruction(&Instruction::LocalGet(0));
+    f.instruction(&Instruction::LocalGet(1));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalSet(3)); // end
+
+    f.instruction(&Instruction::LocalGet(0));
+    f.instruction(&Instruction::LocalGet(3));
+    f.instruction(&Instruction::Call(fn_skip_ws));
+    f.instruction(&Instruction::LocalTee(2));
+    f.instruction(&Instruction::LocalGet(3));
+    f.instruction(&Instruction::I32GeU);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    // Root value MUST be `{` or `[`
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::I32Load8U(mem0(0)));
+    f.instruction(&Instruction::LocalTee(4));
+    f.instruction(&Instruction::I32Const(0x7B));
+    f.instruction(&Instruction::I32Ne);
+    f.instruction(&Instruction::LocalGet(4));
+    f.instruction(&Instruction::I32Const(0x5B));
+    f.instruction(&Instruction::I32Ne);
+    f.instruction(&Instruction::I32And);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    // Parse full root JSON value starting at depth 0
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::LocalGet(3));
+    f.instruction(&Instruction::I32Const(0));
+    f.instruction(&Instruction::Call(fn_skip_val));
+    f.instruction(&Instruction::LocalTee(2));
+    f.instruction(&Instruction::I32Const(0));
+    f.instruction(&Instruction::I32LtS);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    if let Some(td) = forbid_trailing_deny {
+        f.instruction(&Instruction::LocalGet(2));
+        f.instruction(&Instruction::LocalGet(3));
+        f.instruction(&Instruction::Call(fn_skip_ws));
+        f.instruction(&Instruction::LocalGet(3));
+        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(i32::from(td)));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+    }
+
+    f.instruction(&Instruction::I32Const(0));
+    f.instruction(&Instruction::End);
+    f
+}
+
+/// Emits O(1) constant-fuel MQTT v3.1.1 / v5.0 fixed header & varint Remaining Length framer.
+fn build_mqtt_frame_checker(
+    max_remaining_len: u32,
+    deny_code: u16,
+    forbid_trailing_deny: Option<u16>,
+    secondary: bool,
+) -> Function {
+    // params: 0 = ptr, 1 = len
+    // locals: 2 = header, 3 = pkt_type, 4 = flags, 5 = pos, 6 = mult, 7 = rem_len, 8 = b, 9 = idx
+    let mut f = Function::new([(8, ValType::I32)]);
+    let deny = i32::from(deny_code);
+
+    if secondary {
+        f.instruction(&Instruction::Nop);
+    }
+    f.instruction(&Instruction::LocalGet(1));
+    f.instruction(&Instruction::I32Const(2));
+    f.instruction(&Instruction::I32LtU);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    f.instruction(&Instruction::LocalGet(0));
+    f.instruction(&Instruction::I32Load8U(mem0(0)));
+    f.instruction(&Instruction::LocalTee(2));
+    f.instruction(&Instruction::I32Const(4));
+    f.instruction(&Instruction::I32ShrU);
+    f.instruction(&Instruction::LocalTee(3)); // pkt_type
+    f.instruction(&Instruction::I32Eqz);
+    f.instruction(&Instruction::LocalGet(3));
+    f.instruction(&Instruction::I32Const(14));
+    f.instruction(&Instruction::I32GtU);
+    f.instruction(&Instruction::I32Or);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::I32Const(0x0F));
+    f.instruction(&Instruction::I32And);
+    f.instruction(&Instruction::LocalSet(4)); // flags
+
+    // Validate MQTT reserved flags per packet type:
+    // pkt_type == 3 (PUBLISH): (flags & 0x06) != 0x06
+    // pkt_type in {6, 8, 10}: flags == 0x02
+    // otherwise: flags == 0x00
+    f.instruction(&Instruction::LocalGet(3));
+    f.instruction(&Instruction::I32Const(3));
+    f.instruction(&Instruction::I32Eq);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::LocalGet(4));
+    f.instruction(&Instruction::I32Const(6));
+    f.instruction(&Instruction::I32And);
+    f.instruction(&Instruction::I32Const(6));
+    f.instruction(&Instruction::I32Eq);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+    f.instruction(&Instruction::Else);
+    f.instruction(&Instruction::LocalGet(3));
+    f.instruction(&Instruction::I32Const(6));
+    f.instruction(&Instruction::I32Eq);
+    f.instruction(&Instruction::LocalGet(3));
+    f.instruction(&Instruction::I32Const(8));
+    f.instruction(&Instruction::I32Eq);
+    f.instruction(&Instruction::I32Or);
+    f.instruction(&Instruction::LocalGet(3));
+    f.instruction(&Instruction::I32Const(10));
+    f.instruction(&Instruction::I32Eq);
+    f.instruction(&Instruction::I32Or);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::LocalGet(4));
+    f.instruction(&Instruction::I32Const(2));
+    f.instruction(&Instruction::I32Ne);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+    f.instruction(&Instruction::Else);
+    f.instruction(&Instruction::LocalGet(4));
+    f.instruction(&Instruction::I32Const(0));
+    f.instruction(&Instruction::I32Ne);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+    f.instruction(&Instruction::End);
+    f.instruction(&Instruction::End);
+
+    // Decode 1..=4 byte MQTT Remaining Length varint
+    f.instruction(&Instruction::I32Const(1));
+    f.instruction(&Instruction::LocalSet(5)); // pos = 1
+    f.instruction(&Instruction::I32Const(1));
+    f.instruction(&Instruction::LocalSet(6)); // mult = 1
+    f.instruction(&Instruction::I32Const(0));
+    f.instruction(&Instruction::LocalSet(7)); // rem_len = 0
+    f.instruction(&Instruction::I32Const(0));
+    f.instruction(&Instruction::LocalSet(9)); // idx = 0
+
+    f.instruction(&Instruction::Block(BlockType::Empty)); // $varint_done
+    f.instruction(&Instruction::Loop(BlockType::Empty)); // $varint_loop
+    f.instruction(&Instruction::LocalGet(5));
+    f.instruction(&Instruction::LocalGet(1));
+    f.instruction(&Instruction::I32GeU);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    f.instruction(&Instruction::LocalGet(0));
+    f.instruction(&Instruction::LocalGet(5));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::I32Load8U(mem0(0)));
+    f.instruction(&Instruction::LocalSet(8));
+    f.instruction(&Instruction::LocalGet(5));
+    f.instruction(&Instruction::I32Const(1));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalSet(5));
+
+    // Reject overlong varint (idx > 0 && b == 0)
+    f.instruction(&Instruction::LocalGet(9));
+    f.instruction(&Instruction::I32Const(0));
+    f.instruction(&Instruction::I32GtU);
+    f.instruction(&Instruction::LocalGet(8));
+    f.instruction(&Instruction::I32Eqz);
+    f.instruction(&Instruction::I32And);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    f.instruction(&Instruction::LocalGet(7));
+    f.instruction(&Instruction::LocalGet(8));
+    f.instruction(&Instruction::I32Const(0x7F));
+    f.instruction(&Instruction::I32And);
+    f.instruction(&Instruction::LocalGet(6));
+    f.instruction(&Instruction::I32Mul);
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalSet(7));
+
+    // Continuation bit clear -> done
+    f.instruction(&Instruction::LocalGet(8));
+    f.instruction(&Instruction::I32Const(0x80));
+    f.instruction(&Instruction::I32And);
+    f.instruction(&Instruction::I32Eqz);
+    f.instruction(&Instruction::BrIf(1)); // -> $varint_done
+
+    // If idx == 3 and continuation bit still set -> > 4 bytes -> DENY
+    f.instruction(&Instruction::LocalGet(9));
+    f.instruction(&Instruction::I32Const(3));
+    f.instruction(&Instruction::I32GeU);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    f.instruction(&Instruction::LocalGet(6));
+    f.instruction(&Instruction::I32Const(128));
+    f.instruction(&Instruction::I32Mul);
+    f.instruction(&Instruction::LocalSet(6));
+    f.instruction(&Instruction::LocalGet(9));
+    f.instruction(&Instruction::I32Const(1));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalSet(9));
+    f.instruction(&Instruction::Br(0));
+    f.instruction(&Instruction::End); // end $varint_loop
+    f.instruction(&Instruction::End); // end $varint_done
+
+    f.instruction(&Instruction::LocalGet(7));
+    f.instruction(&Instruction::I32Const(max_remaining_len as i32));
+    f.instruction(&Instruction::I32GtU);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    // expected_total = pos + rem_len
+    f.instruction(&Instruction::LocalGet(5));
+    f.instruction(&Instruction::LocalGet(7));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalTee(7));
+    f.instruction(&Instruction::LocalGet(1));
+    f.instruction(&Instruction::I32GtU);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    if let Some(td) = forbid_trailing_deny {
+        f.instruction(&Instruction::LocalGet(1));
+        f.instruction(&Instruction::LocalGet(7));
+        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(i32::from(td)));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+    }
+
+    f.instruction(&Instruction::I32Const(0));
+    f.instruction(&Instruction::End);
+    f
+}
+
+/// Helper `(base: i32, pos: i32, end: i32) -> i32` walking an RFC 1035 DNS name (returning next
+/// byte address or `-1` on invalid label, length overflow, or forward/looping compression pointer).
+fn build_dns_skip_name_fn() -> Function {
+    // params: 0 = base, 1 = pos, 2 = end
+    // locals: 3 = total_name, 4 = labels, 5 = lb, 6 = top2, 7 = ptr_off
+    let mut f = Function::new([(5, ValType::I32)]);
+
+    f.instruction(&Instruction::Loop(BlockType::Empty));
+    f.instruction(&Instruction::LocalGet(1));
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::I32GeU);
+    f.instruction(&Instruction::LocalGet(4));
+    f.instruction(&Instruction::I32Const(128));
+    f.instruction(&Instruction::I32GtU);
+    f.instruction(&Instruction::I32Or);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(-1));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    f.instruction(&Instruction::LocalGet(1));
+    f.instruction(&Instruction::I32Load8U(mem0(0)));
+    f.instruction(&Instruction::LocalTee(5));
+    f.instruction(&Instruction::I32Eqz);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::LocalGet(1));
+    f.instruction(&Instruction::I32Const(1));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    f.instruction(&Instruction::LocalGet(5));
+    f.instruction(&Instruction::I32Const(0xC0));
+    f.instruction(&Instruction::I32And);
+    f.instruction(&Instruction::LocalTee(6));
+    f.instruction(&Instruction::I32Const(0xC0));
+    f.instruction(&Instruction::I32Eq);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    // Compression pointer: require 2 bytes and strictly backward offset >= 12
+    f.instruction(&Instruction::LocalGet(1));
+    f.instruction(&Instruction::I32Const(1));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::I32GeU);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(-1));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+    f.instruction(&Instruction::LocalGet(5));
+    f.instruction(&Instruction::I32Const(0x3F));
+    f.instruction(&Instruction::I32And);
+    f.instruction(&Instruction::I32Const(8));
+    f.instruction(&Instruction::I32Shl);
+    f.instruction(&Instruction::LocalGet(1));
+    f.instruction(&Instruction::I32Load8U(mem0(1)));
+    f.instruction(&Instruction::I32Or);
+    f.instruction(&Instruction::LocalTee(7));
+    f.instruction(&Instruction::I32Const(12));
+    f.instruction(&Instruction::I32LtU);
+    f.instruction(&Instruction::LocalGet(7));
+    f.instruction(&Instruction::LocalGet(1));
+    f.instruction(&Instruction::LocalGet(0));
+    f.instruction(&Instruction::I32Sub);
+    f.instruction(&Instruction::I32GeU);
+    f.instruction(&Instruction::I32Or);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(-1));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+    f.instruction(&Instruction::LocalGet(1));
+    f.instruction(&Instruction::I32Const(2));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    // Reject reserved label types (0x40 / 0x80)
+    f.instruction(&Instruction::LocalGet(6));
+    f.instruction(&Instruction::I32Const(0));
+    f.instruction(&Instruction::I32Ne);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(-1));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    // total_name += lb + 1; reject > 255 or pos + 1 + lb > end
+    f.instruction(&Instruction::LocalGet(3));
+    f.instruction(&Instruction::LocalGet(5));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::I32Const(1));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalTee(3));
+    f.instruction(&Instruction::I32Const(255));
+    f.instruction(&Instruction::I32GtU);
+    f.instruction(&Instruction::LocalGet(1));
+    f.instruction(&Instruction::I32Const(1));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalGet(5));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalTee(1));
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::I32GtU);
+    f.instruction(&Instruction::I32Or);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(-1));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    f.instruction(&Instruction::LocalGet(4));
+    f.instruction(&Instruction::I32Const(1));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalSet(4));
+    f.instruction(&Instruction::Br(0));
+    f.instruction(&Instruction::End);
+
+    f.instruction(&Instruction::I32Const(-1));
+    f.instruction(&Instruction::End);
+    f
+}
+
+/// Emits linear-time RFC 1035 DNS wire packet framer (header + questions + RRs + exact trailing check).
+fn build_dns_frame_checker(
+    max_questions: u16,
+    deny_code: u16,
+    forbid_trailing_deny: Option<u16>,
+    fn_skip_name: u32,
+    secondary: bool,
+) -> Function {
+    // params: 0 = ptr, 1 = len
+    // locals: 2 = pos, 3 = end, 4 = qdcount, 5 = total_rrs, 6 = idx, 7 = rdlen
+    let mut f = Function::new([(6, ValType::I32)]);
+    let deny = i32::from(deny_code);
+
+    if secondary {
+        f.instruction(&Instruction::Nop);
+    }
+    f.instruction(&Instruction::LocalGet(1));
+    f.instruction(&Instruction::I32Const(12));
+    f.instruction(&Instruction::I32LtU);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    // qdcount = BE u16 at ptr + 4
+    f.instruction(&Instruction::LocalGet(0));
+    f.instruction(&Instruction::I32Load8U(mem0(4)));
+    f.instruction(&Instruction::I32Const(8));
+    f.instruction(&Instruction::I32Shl);
+    f.instruction(&Instruction::LocalGet(0));
+    f.instruction(&Instruction::I32Load8U(mem0(5)));
+    f.instruction(&Instruction::I32Or);
+    f.instruction(&Instruction::LocalTee(4));
+    f.instruction(&Instruction::I32Eqz);
+    f.instruction(&Instruction::LocalGet(4));
+    f.instruction(&Instruction::I32Const(i32::from(max_questions)));
+    f.instruction(&Instruction::I32GtU);
+    f.instruction(&Instruction::I32Or);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    // total_rrs = ancount + nscount + arcount <= 64
+    for off in [6u64, 8u64, 10u64] {
+        f.instruction(&Instruction::LocalGet(5));
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::I32Load8U(mem0(off)));
+        f.instruction(&Instruction::I32Const(8));
+        f.instruction(&Instruction::I32Shl);
+        f.instruction(&Instruction::LocalGet(0));
+        f.instruction(&Instruction::I32Load8U(mem0(off + 1)));
+        f.instruction(&Instruction::I32Or);
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::LocalSet(5));
+    }
+    f.instruction(&Instruction::LocalGet(5));
+    f.instruction(&Instruction::I32Const(64));
+    f.instruction(&Instruction::I32GtU);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    f.instruction(&Instruction::LocalGet(0));
+    f.instruction(&Instruction::I32Const(12));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalSet(2)); // pos
+    f.instruction(&Instruction::LocalGet(0));
+    f.instruction(&Instruction::LocalGet(1));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalSet(3)); // end
+
+    // Walk QDCOUNT questions
+    f.instruction(&Instruction::I32Const(0));
+    f.instruction(&Instruction::LocalSet(6));
+    f.instruction(&Instruction::Block(BlockType::Empty));
+    f.instruction(&Instruction::Loop(BlockType::Empty));
+    f.instruction(&Instruction::LocalGet(6));
+    f.instruction(&Instruction::LocalGet(4));
+    f.instruction(&Instruction::I32GeU);
+    f.instruction(&Instruction::BrIf(1));
+
+    f.instruction(&Instruction::LocalGet(0));
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::LocalGet(3));
+    f.instruction(&Instruction::Call(fn_skip_name));
+    f.instruction(&Instruction::LocalTee(2));
+    f.instruction(&Instruction::I32Const(0));
+    f.instruction(&Instruction::I32LtS);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::I32Const(4));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalTee(2));
+    f.instruction(&Instruction::LocalGet(3));
+    f.instruction(&Instruction::I32GtU);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    f.instruction(&Instruction::LocalGet(6));
+    f.instruction(&Instruction::I32Const(1));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalSet(6));
+    f.instruction(&Instruction::Br(0));
+    f.instruction(&Instruction::End);
+    f.instruction(&Instruction::End);
+
+    // Walk AN+NS+AR resource records
+    f.instruction(&Instruction::I32Const(0));
+    f.instruction(&Instruction::LocalSet(6));
+    f.instruction(&Instruction::Block(BlockType::Empty));
+    f.instruction(&Instruction::Loop(BlockType::Empty));
+    f.instruction(&Instruction::LocalGet(6));
+    f.instruction(&Instruction::LocalGet(5));
+    f.instruction(&Instruction::I32GeU);
+    f.instruction(&Instruction::BrIf(1));
+
+    f.instruction(&Instruction::LocalGet(0));
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::LocalGet(3));
+    f.instruction(&Instruction::Call(fn_skip_name));
+    f.instruction(&Instruction::LocalTee(2));
+    f.instruction(&Instruction::I32Const(0));
+    f.instruction(&Instruction::I32LtS);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::I32Const(10));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalGet(3));
+    f.instruction(&Instruction::I32GtU);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::I32Load8U(mem0(8)));
+    f.instruction(&Instruction::I32Const(8));
+    f.instruction(&Instruction::I32Shl);
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::I32Load8U(mem0(9)));
+    f.instruction(&Instruction::I32Or);
+    f.instruction(&Instruction::LocalSet(7)); // rdlen
+
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::I32Const(10));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalGet(7));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalTee(2));
+    f.instruction(&Instruction::LocalGet(3));
+    f.instruction(&Instruction::I32GtU);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    f.instruction(&Instruction::LocalGet(6));
+    f.instruction(&Instruction::I32Const(1));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalSet(6));
+    f.instruction(&Instruction::Br(0));
+    f.instruction(&Instruction::End);
+    f.instruction(&Instruction::End);
+
+    if let Some(td) = forbid_trailing_deny {
+        f.instruction(&Instruction::LocalGet(2));
+        f.instruction(&Instruction::LocalGet(3));
+        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(i32::from(td)));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+    }
+
+    f.instruction(&Instruction::I32Const(0));
+    f.instruction(&Instruction::End);
+    f
+}
+
+/// Emits O(1) constant-fuel Modbus TCP MBAP 7-byte header & PDU framer.
+fn build_modbus_tcp_checker(
+    max_pdu_len: u16,
+    deny_code: u16,
+    forbid_trailing_deny: Option<u16>,
+    secondary: bool,
+) -> Function {
+    // params: 0 = ptr, 1 = len
+    // locals: 2 = mbap_len, 3 = fc, 4 = expected
+    let mut f = Function::new([(3, ValType::I32)]);
+    let deny = i32::from(deny_code);
+
+    if secondary {
+        f.instruction(&Instruction::Nop);
+    }
+    f.instruction(&Instruction::LocalGet(1));
+    f.instruction(&Instruction::I32Const(8));
+    f.instruction(&Instruction::I32LtU);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    // protocol_id (bytes 2..4) MUST equal 0x0000
+    f.instruction(&Instruction::LocalGet(0));
+    f.instruction(&Instruction::I32Load8U(mem0(2)));
+    f.instruction(&Instruction::LocalGet(0));
+    f.instruction(&Instruction::I32Load8U(mem0(3)));
+    f.instruction(&Instruction::I32Or);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    // mbap_len (BE u16 at bytes 4..6) MUST be in 2..=max_pdu_len + 1
+    f.instruction(&Instruction::LocalGet(0));
+    f.instruction(&Instruction::I32Load8U(mem0(4)));
+    f.instruction(&Instruction::I32Const(8));
+    f.instruction(&Instruction::I32Shl);
+    f.instruction(&Instruction::LocalGet(0));
+    f.instruction(&Instruction::I32Load8U(mem0(5)));
+    f.instruction(&Instruction::I32Or);
+    f.instruction(&Instruction::LocalTee(2));
+    f.instruction(&Instruction::I32Const(2));
+    f.instruction(&Instruction::I32LtU);
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::I32Const(i32::from(
+        max_pdu_len.saturating_add(1),
+    )));
+    f.instruction(&Instruction::I32GtU);
+    f.instruction(&Instruction::I32Or);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    // Function code (byte 7): non-zero and (fc & 0x7F) != 0
+    f.instruction(&Instruction::LocalGet(0));
+    f.instruction(&Instruction::I32Load8U(mem0(7)));
+    f.instruction(&Instruction::I32Const(0x7F));
+    f.instruction(&Instruction::I32And);
+    f.instruction(&Instruction::LocalTee(3));
+    f.instruction(&Instruction::I32Eqz);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    // expected = 6 + mbap_len
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::I32Const(6));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalTee(4));
+    f.instruction(&Instruction::LocalGet(1));
+    f.instruction(&Instruction::I32GtU);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    if let Some(td) = forbid_trailing_deny {
+        f.instruction(&Instruction::LocalGet(1));
+        f.instruction(&Instruction::LocalGet(4));
+        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(i32::from(td)));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
+    }
+
+    f.instruction(&Instruction::I32Const(0));
+    f.instruction(&Instruction::End);
+    f
+}
+
+/// Emits O(1) constant-fuel generic big-endian length-prefixed binary protocol framer.
+fn build_length_prefixed_checker(
+    offset: u32,
+    width: u8,
+    header_bytes: u32,
+    max_payload_len: u32,
+    deny_code: u16,
+    forbid_trailing_deny: Option<u16>,
+    secondary: bool,
+) -> Function {
+    // params: 0 = ptr, 1 = len
+    // locals: 2 = payload_len, 3 = expected
+    let mut f = Function::new([(2, ValType::I32)]);
+    let deny = i32::from(deny_code);
+
+    if secondary {
+        f.instruction(&Instruction::Nop);
+    }
+    f.instruction(&Instruction::LocalGet(1));
+    f.instruction(&Instruction::I32Const(header_bytes as i32));
+    f.instruction(&Instruction::I32LtU);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    let off = u64::from(offset);
+    match width {
+        1 => {
+            f.instruction(&Instruction::LocalGet(0));
+            f.instruction(&Instruction::I32Load8U(mem0(off)));
+        }
+        2 => {
+            f.instruction(&Instruction::LocalGet(0));
+            f.instruction(&Instruction::I32Load8U(mem0(off)));
+            f.instruction(&Instruction::I32Const(8));
+            f.instruction(&Instruction::I32Shl);
+            f.instruction(&Instruction::LocalGet(0));
+            f.instruction(&Instruction::I32Load8U(mem0(off + 1)));
+            f.instruction(&Instruction::I32Or);
+        }
+        _ => {
+            f.instruction(&Instruction::LocalGet(0));
+            f.instruction(&Instruction::I32Load8U(mem0(off)));
+            f.instruction(&Instruction::I32Const(24));
+            f.instruction(&Instruction::I32Shl);
+            f.instruction(&Instruction::LocalGet(0));
+            f.instruction(&Instruction::I32Load8U(mem0(off + 1)));
+            f.instruction(&Instruction::I32Const(16));
+            f.instruction(&Instruction::I32Shl);
+            f.instruction(&Instruction::I32Or);
+            f.instruction(&Instruction::LocalGet(0));
+            f.instruction(&Instruction::I32Load8U(mem0(off + 2)));
+            f.instruction(&Instruction::I32Const(8));
+            f.instruction(&Instruction::I32Shl);
+            f.instruction(&Instruction::I32Or);
+            f.instruction(&Instruction::LocalGet(0));
+            f.instruction(&Instruction::I32Load8U(mem0(off + 3)));
+            f.instruction(&Instruction::I32Or);
+        }
+    }
+    f.instruction(&Instruction::LocalTee(2));
+    f.instruction(&Instruction::I32Const(max_payload_len as i32));
+    f.instruction(&Instruction::I32GtU);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    f.instruction(&Instruction::LocalGet(2));
+    f.instruction(&Instruction::I32Const(header_bytes as i32));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalTee(3));
+    f.instruction(&Instruction::LocalGet(1));
+    f.instruction(&Instruction::I32GtU);
+    f.instruction(&Instruction::If(BlockType::Empty));
+    f.instruction(&Instruction::I32Const(deny));
+    f.instruction(&Instruction::Return);
+    f.instruction(&Instruction::End);
+
+    if let Some(td) = forbid_trailing_deny {
+        f.instruction(&Instruction::LocalGet(1));
+        f.instruction(&Instruction::LocalGet(3));
+        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::I32Const(i32::from(td)));
+        f.instruction(&Instruction::Return);
+        f.instruction(&Instruction::End);
     }
 
     f.instruction(&Instruction::I32Const(0));
@@ -2144,6 +3903,131 @@ fn build_wu_manber4_fn(
     Ok(f)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn emit_short_literal_range_scan(
+    f: &mut Function,
+    lit_addrs: &[(u32, usize, u8)],
+    case_insensitive: bool,
+    on_match: i32,
+    loc_p: u32,
+    loc_limit: u32,
+    loc_end: u32,
+    loc_k: u32,
+    loc_b: u32,
+) {
+    f.instruction(&Instruction::Block(BlockType::Empty));
+    f.instruction(&Instruction::Loop(BlockType::Empty));
+    f.instruction(&Instruction::LocalGet(loc_p));
+    f.instruction(&Instruction::LocalGet(loc_limit));
+    f.instruction(&Instruction::I32GeU);
+    f.instruction(&Instruction::BrIf(1));
+
+    // Load byte at `p` once (normalized if case_insensitive) to skip non-matching literals in O(1).
+    f.instruction(&Instruction::LocalGet(loc_p));
+    f.instruction(&Instruction::I32Load8U(mem0(0)));
+    if case_insensitive {
+        f.instruction(&Instruction::LocalTee(loc_b));
+        f.instruction(&Instruction::I32Const(0x41));
+        f.instruction(&Instruction::I32Sub);
+        f.instruction(&Instruction::I32Const(25));
+        f.instruction(&Instruction::I32LeU);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::LocalGet(loc_b));
+        f.instruction(&Instruction::I32Const(0x20));
+        f.instruction(&Instruction::I32Or);
+        f.instruction(&Instruction::LocalSet(loc_b));
+        f.instruction(&Instruction::End);
+    } else {
+        f.instruction(&Instruction::LocalSet(loc_b));
+    }
+
+    for &(lit_addr, lit_len, first_byte) in lit_addrs {
+        f.instruction(&Instruction::LocalGet(loc_b));
+        f.instruction(&Instruction::I32Const(i32::from(first_byte)));
+        f.instruction(&Instruction::I32Eq);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        f.instruction(&Instruction::LocalGet(loc_p));
+        f.instruction(&Instruction::I32Const(lit_len as i32));
+        f.instruction(&Instruction::I32Add);
+        f.instruction(&Instruction::LocalGet(loc_end));
+        f.instruction(&Instruction::I32LeU);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        if lit_len <= 1 {
+            f.instruction(&Instruction::I32Const(on_match));
+            f.instruction(&Instruction::Return);
+        } else {
+            f.instruction(&Instruction::I32Const(1));
+            f.instruction(&Instruction::LocalSet(loc_k));
+            f.instruction(&Instruction::Block(BlockType::Empty));
+            f.instruction(&Instruction::Loop(BlockType::Empty));
+            f.instruction(&Instruction::LocalGet(loc_k));
+            f.instruction(&Instruction::I32Const(lit_len as i32));
+            f.instruction(&Instruction::I32GeU);
+            f.instruction(&Instruction::If(BlockType::Empty));
+            f.instruction(&Instruction::I32Const(on_match));
+            f.instruction(&Instruction::Return);
+            f.instruction(&Instruction::End);
+
+            f.instruction(&Instruction::LocalGet(loc_p));
+            f.instruction(&Instruction::LocalGet(loc_k));
+            f.instruction(&Instruction::I32Add);
+            f.instruction(&Instruction::I32Load8U(mem0(0)));
+            if case_insensitive {
+                f.instruction(&Instruction::LocalTee(loc_b));
+                f.instruction(&Instruction::I32Const(0x41));
+                f.instruction(&Instruction::I32Sub);
+                f.instruction(&Instruction::I32Const(25));
+                f.instruction(&Instruction::I32LeU);
+                f.instruction(&Instruction::If(BlockType::Result(ValType::I32)));
+                f.instruction(&Instruction::LocalGet(loc_b));
+                f.instruction(&Instruction::I32Const(0x20));
+                f.instruction(&Instruction::I32Or);
+                f.instruction(&Instruction::Else);
+                f.instruction(&Instruction::LocalGet(loc_b));
+                f.instruction(&Instruction::End);
+            }
+            f.instruction(&Instruction::LocalGet(loc_k));
+            f.instruction(&Instruction::I32Load8U(mem0(u64::from(lit_addr))));
+            f.instruction(&Instruction::I32Ne);
+            f.instruction(&Instruction::BrIf(1));
+
+            f.instruction(&Instruction::LocalGet(loc_k));
+            f.instruction(&Instruction::I32Const(1));
+            f.instruction(&Instruction::I32Add);
+            f.instruction(&Instruction::LocalSet(loc_k));
+            f.instruction(&Instruction::Br(0));
+            f.instruction(&Instruction::End);
+            f.instruction(&Instruction::End);
+            // Restore `loc_b` only if case_insensitive mutated it and more literals follow.
+            if case_insensitive && lit_addrs.len() > 1 {
+                f.instruction(&Instruction::LocalGet(loc_p));
+                f.instruction(&Instruction::I32Load8U(mem0(0)));
+                f.instruction(&Instruction::LocalTee(loc_b));
+                f.instruction(&Instruction::I32Const(0x41));
+                f.instruction(&Instruction::I32Sub);
+                f.instruction(&Instruction::I32Const(25));
+                f.instruction(&Instruction::I32LeU);
+                f.instruction(&Instruction::If(BlockType::Empty));
+                f.instruction(&Instruction::LocalGet(loc_b));
+                f.instruction(&Instruction::I32Const(0x20));
+                f.instruction(&Instruction::I32Or);
+                f.instruction(&Instruction::LocalSet(loc_b));
+                f.instruction(&Instruction::End);
+            }
+        }
+        f.instruction(&Instruction::End);
+        f.instruction(&Instruction::End);
+    }
+
+    f.instruction(&Instruction::LocalGet(loc_p));
+    f.instruction(&Instruction::I32Const(1));
+    f.instruction(&Instruction::I32Add);
+    f.instruction(&Instruction::LocalSet(loc_p));
+    f.instruction(&Instruction::Br(0));
+    f.instruction(&Instruction::End);
+    f.instruction(&Instruction::End);
+}
+
 fn build_short_literals_fn(
     literals: &[Vec<u8>],
     case_insensitive: bool,
@@ -2151,19 +4035,48 @@ fn build_short_literals_fn(
     on_no_match: i32,
     arena: &mut DataArena,
 ) -> Result<Function, DslError> {
-    let mut lit_addrs: Vec<(u32, usize)> = Vec::with_capacity(literals.len());
+    if literals.is_empty() {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::I32Const(on_no_match));
+        f.instruction(&Instruction::End);
+        return Ok(f);
+    }
+    if literals.iter().any(Vec::is_empty) {
+        let mut f = Function::new([]);
+        f.instruction(&Instruction::I32Const(on_match));
+        f.instruction(&Instruction::End);
+        return Ok(f);
+    }
+
+    let mut lit_addrs: Vec<(u32, usize, u8)> = Vec::with_capacity(literals.len());
+    let mut distinct_first_bytes: Vec<u8> = Vec::new();
     for lit in literals {
         let normalized: Vec<u8> = if case_insensitive {
             lit.iter().map(u8::to_ascii_lowercase).collect()
         } else {
             lit.clone()
         };
+        let b0 = normalized[0];
+        if !distinct_first_bytes.contains(&b0) {
+            distinct_first_bytes.push(b0);
+        }
         let addr = arena.alloc(&normalized)?;
-        lit_addrs.push((addr, normalized.len()));
+        lit_addrs.push((addr, normalized.len(), b0));
     }
 
-    // params: 0 = ptr, 1 = len; locals: 2 = pos, 3 = end, 4 = k, 5 = b
-    let mut f = Function::new([(4, ValType::I32)]);
+    let use_swar = distinct_first_bytes.len() <= 8;
+    let any_ci_letter =
+        case_insensitive && distinct_first_bytes.iter().any(u8::is_ascii_alphabetic);
+
+    // params: 0 = ptr, 1 = len
+    // i32 locals: 2 = pos, 3 = end, 4 = k, 5 = b, 6 = p, 7 = limit
+    // i64 locals (when use_swar): 8 = w0, 9 = w1, 10 = w0_fold, 11 = w1_fold, 12 = c01, 13 = c80
+    let mut locals_decl = vec![(6, ValType::I32)];
+    if use_swar {
+        locals_decl.push((6, ValType::I64));
+    }
+    let mut f = Function::new(locals_decl);
+
     f.instruction(&Instruction::LocalGet(0));
     f.instruction(&Instruction::LocalSet(2));
     f.instruction(&Instruction::LocalGet(0));
@@ -2171,72 +4084,109 @@ fn build_short_literals_fn(
     f.instruction(&Instruction::I32Add);
     f.instruction(&Instruction::LocalSet(3));
 
-    f.instruction(&Instruction::Block(BlockType::Empty));
-    f.instruction(&Instruction::Loop(BlockType::Empty));
-    f.instruction(&Instruction::LocalGet(2));
-    f.instruction(&Instruction::LocalGet(3));
-    f.instruction(&Instruction::I32GeU);
-    f.instruction(&Instruction::BrIf(1));
+    if use_swar {
+        f.instruction(&Instruction::I64Const(0x0101_0101_0101_0101_u64 as i64));
+        f.instruction(&Instruction::LocalSet(12));
+        f.instruction(&Instruction::I64Const(0x8080_8080_8080_8080_u64 as i64));
+        f.instruction(&Instruction::LocalSet(13));
 
-    for &(lit_addr, lit_len) in &lit_addrs {
-        f.instruction(&Instruction::LocalGet(2));
-        f.instruction(&Instruction::I32Const(lit_len as i32));
-        f.instruction(&Instruction::I32Add);
-        f.instruction(&Instruction::LocalGet(3));
-        f.instruction(&Instruction::I32LeU);
-        f.instruction(&Instruction::If(BlockType::Empty));
-        f.instruction(&Instruction::I32Const(0));
-        f.instruction(&Instruction::LocalSet(4));
+        // Fast 2x-unrolled 16-byte SWAR screening loop (~1.1 fuel/byte):
+        // Uses the zero-false-negative property that for any 64-bit word `x`, if ANY byte of `x`
+        // is `0x00`, the lowest-index zero byte receives zero borrow and computes `0x00 - 0x01 = 0xFF`,
+        // guaranteeing `((x - 0x0101...) & 0x8080...) != 0`. Any hit enters the exact byte verifier.
         f.instruction(&Instruction::Block(BlockType::Empty));
         f.instruction(&Instruction::Loop(BlockType::Empty));
-        f.instruction(&Instruction::LocalGet(4));
-        f.instruction(&Instruction::I32Const(lit_len as i32));
-        f.instruction(&Instruction::I32GeU);
-        f.instruction(&Instruction::If(BlockType::Empty));
-        f.instruction(&Instruction::I32Const(on_match));
-        f.instruction(&Instruction::Return);
-        f.instruction(&Instruction::End);
-
         f.instruction(&Instruction::LocalGet(2));
-        f.instruction(&Instruction::LocalGet(4));
+        f.instruction(&Instruction::I32Const(16));
         f.instruction(&Instruction::I32Add);
-        f.instruction(&Instruction::I32Load8U(mem0(0)));
-        if case_insensitive {
-            f.instruction(&Instruction::LocalTee(5));
-            f.instruction(&Instruction::I32Const(0x41));
-            f.instruction(&Instruction::I32Sub);
-            f.instruction(&Instruction::I32Const(25));
-            f.instruction(&Instruction::I32LeU);
-            f.instruction(&Instruction::If(BlockType::Result(ValType::I32)));
-            f.instruction(&Instruction::LocalGet(5));
-            f.instruction(&Instruction::I32Const(0x20));
-            f.instruction(&Instruction::I32Or);
-            f.instruction(&Instruction::Else);
-            f.instruction(&Instruction::LocalGet(5));
-            f.instruction(&Instruction::End);
-        }
-        f.instruction(&Instruction::LocalGet(4));
-        f.instruction(&Instruction::I32Load8U(mem0(u64::from(lit_addr))));
-        f.instruction(&Instruction::I32Ne);
+        f.instruction(&Instruction::LocalTee(7)); // limit = pos + 16
+        f.instruction(&Instruction::LocalGet(3));
+        f.instruction(&Instruction::I32GtU);
         f.instruction(&Instruction::BrIf(1));
 
-        f.instruction(&Instruction::LocalGet(4));
-        f.instruction(&Instruction::I32Const(1));
-        f.instruction(&Instruction::I32Add);
-        f.instruction(&Instruction::LocalSet(4));
-        f.instruction(&Instruction::Br(0));
+        f.instruction(&Instruction::LocalGet(2));
+        f.instruction(&Instruction::I64Load(mem0(0)));
+        f.instruction(&Instruction::LocalSet(8));
+        f.instruction(&Instruction::LocalGet(2));
+        f.instruction(&Instruction::I64Load(mem0(8)));
+        f.instruction(&Instruction::LocalSet(9));
+        if any_ci_letter {
+            f.instruction(&Instruction::LocalGet(8));
+            f.instruction(&Instruction::I64Const(0x2020_2020_2020_2020_u64 as i64));
+            f.instruction(&Instruction::I64Or);
+            f.instruction(&Instruction::LocalSet(10));
+            f.instruction(&Instruction::LocalGet(9));
+            f.instruction(&Instruction::I64Const(0x2020_2020_2020_2020_u64 as i64));
+            f.instruction(&Instruction::I64Or);
+            f.instruction(&Instruction::LocalSet(11));
+        }
+
+        for (idx, &b0) in distinct_first_bytes.iter().enumerate() {
+            let use_folded = case_insensitive && b0.is_ascii_alphabetic();
+            let target_byte = if use_folded { b0 | 0x20 } else { b0 };
+            let splat = u64::from_ne_bytes([target_byte; 8]) as i64;
+            let (loc_w0, loc_w1) = if use_folded { (10, 11) } else { (8, 9) };
+
+            f.instruction(&Instruction::LocalGet(loc_w0));
+            f.instruction(&Instruction::I64Const(splat));
+            f.instruction(&Instruction::I64Xor);
+            f.instruction(&Instruction::LocalGet(12));
+            f.instruction(&Instruction::I64Sub);
+            if idx > 0 {
+                f.instruction(&Instruction::I64Or);
+            }
+
+            f.instruction(&Instruction::LocalGet(loc_w1));
+            f.instruction(&Instruction::I64Const(splat));
+            f.instruction(&Instruction::I64Xor);
+            f.instruction(&Instruction::LocalGet(12));
+            f.instruction(&Instruction::I64Sub);
+            f.instruction(&Instruction::I64Or);
+        }
+        f.instruction(&Instruction::LocalGet(13));
+        f.instruction(&Instruction::I64And);
+        f.instruction(&Instruction::I64Const(0));
+        f.instruction(&Instruction::I64Ne);
+        f.instruction(&Instruction::If(BlockType::Empty));
+        // Candidate first-byte found inside `[pos .. pos + 16)`: verify exact literals on those 16 positions.
+        f.instruction(&Instruction::LocalGet(2));
+        f.instruction(&Instruction::LocalSet(6));
+        emit_short_literal_range_scan(
+            &mut f,
+            &lit_addrs,
+            case_insensitive,
+            on_match,
+            6,
+            7,
+            3,
+            4,
+            5,
+        );
         f.instruction(&Instruction::End);
+
+        f.instruction(&Instruction::LocalGet(7)); // pos = pos + 16
+        f.instruction(&Instruction::LocalSet(2));
+        f.instruction(&Instruction::Br(0));
         f.instruction(&Instruction::End);
         f.instruction(&Instruction::End);
     }
 
+    // Check remaining tail bytes `[pos .. end)` (0..7 bytes when SWAR enabled, or full buffer).
     f.instruction(&Instruction::LocalGet(2));
-    f.instruction(&Instruction::I32Const(1));
-    f.instruction(&Instruction::I32Add);
-    f.instruction(&Instruction::LocalSet(2));
-    f.instruction(&Instruction::Br(0));
-    f.instruction(&Instruction::End);
-    f.instruction(&Instruction::End);
+    f.instruction(&Instruction::LocalSet(6));
+    f.instruction(&Instruction::LocalGet(3));
+    f.instruction(&Instruction::LocalSet(7));
+    emit_short_literal_range_scan(
+        &mut f,
+        &lit_addrs,
+        case_insensitive,
+        on_match,
+        6,
+        7,
+        3,
+        4,
+        5,
+    );
 
     f.instruction(&Instruction::I32Const(on_no_match));
     f.instruction(&Instruction::End);
@@ -5140,14 +7090,22 @@ fn build_c7_transduce_fn(
     f.instruction(&Instruction::End); // end $kv_loop
     f.instruction(&Instruction::End); // end $obj_done
 
-    // 5. Reject trailing non-whitespace bytes after closing `}`
+    // 5. Reject trailing non-whitespace bytes after closing `}` (honoring ForbidTrailingBytes deny_code)
+    let c7_trailing_deny = ir
+        .rules
+        .iter()
+        .find_map(|r| match *r {
+            CompiledRule::ForbidTrailingBytes { deny_code } => Some(i32::from(deny_code)),
+            _ => None,
+        })
+        .unwrap_or(400);
     f.instruction(&Instruction::LocalGet(4));
     f.instruction(&Instruction::LocalGet(5));
     f.instruction(&Instruction::Call(fn_skip_ws));
     f.instruction(&Instruction::LocalGet(5));
     f.instruction(&Instruction::I32Ne);
     f.instruction(&Instruction::If(BlockType::Empty));
-    f.instruction(&Instruction::I32Const(-400));
+    f.instruction(&Instruction::I32Const(-c7_trailing_deny));
     f.instruction(&Instruction::Return);
     f.instruction(&Instruction::End);
 
@@ -5225,6 +7183,24 @@ pub fn synthesize_facts_report(ir: &TransducerIr) -> CaissonFactsReportV1 {
                     }
                     CompiledRule::RejectHttpSmuggling { .. } => {
                         (format!("barrier_http_smuggling_{idx}"), 384, 210)
+                    }
+                    CompiledRule::JsonFrame { .. } => {
+                        (format!("barrier_json_frame_{idx}"), 384, 240)
+                    }
+                    CompiledRule::MqttPacketFrame { .. } => {
+                        (format!("barrier_mqtt_frame_{idx}"), 128, 84)
+                    }
+                    CompiledRule::DnsPacketFrame { .. } => {
+                        (format!("barrier_dns_frame_{idx}"), 256, 160)
+                    }
+                    CompiledRule::ModbusTcpFrame { .. } => {
+                        (format!("barrier_modbus_tcp_{idx}"), 96, 56)
+                    }
+                    CompiledRule::LengthPrefixedFrame { .. } => {
+                        (format!("barrier_length_prefixed_{idx}"), 96, 48)
+                    }
+                    CompiledRule::ExactFixedLength { .. } => {
+                        (format!("barrier_exact_length_{idx}"), 32, 16)
                     }
                     CompiledRule::DenyPattern { .. } => {
                         (format!("barrier_deny_pattern_{idx}"), 256, 120)

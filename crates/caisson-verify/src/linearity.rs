@@ -124,7 +124,32 @@ pub fn build_adversarial_scaling_probe(
             }
             base
         }
-        PovDomain::GenericWire => {
+        PovDomain::JsonRpcMcp => {
+            let mut s = String::from(r#"{"jsonrpc":"2.0","id":1,"method":"ping","pad":""#);
+            let target_body = size.saturating_sub(s.len()).saturating_sub(2);
+            s.extend(std::iter::repeat_n('x', target_body));
+            s.push_str("\"}");
+            s.into_bytes()
+        }
+        PovDomain::MqttPacket => {
+            let pay = size.saturating_sub(32);
+            crate::pov::build_valid_mqtt_packet(pay, seed)
+        }
+        PovDomain::DnsPacket => {
+            let mut base = crate::pov::build_valid_dns_packet(seed);
+            if base.len() < size {
+                base.resize(size, 0x00);
+            }
+            base
+        }
+        PovDomain::ModbusTcp => {
+            let mut base = crate::pov::build_valid_modbus_tcp_packet(seed);
+            if base.len() < size {
+                base.resize(size, 0x00);
+            }
+            base
+        }
+        PovDomain::LengthPrefixed | PovDomain::GenericWire => {
             let mut base = build_valid_sample_for_spec(spec, seed);
             if base.len() < size {
                 base.resize(size, b'A');

@@ -86,10 +86,12 @@ fn cli_version_and_help_list_all_11_subcommands() {
         "init",
         "compile",
         "verify",
+        "test",
         "forge-bee",
         "forge-declassifier",
         "verify-bee",
         "verify-declassifier",
+        "mcp",
         "doctor",
         "demo",
         "bench",
@@ -1378,4 +1380,724 @@ fn sample_trust_bundle_statement() -> BuildTrustBundleStatement {
             },
         },
     }
+}
+
+// ---------------------------------------------------------------------------
+// v0.2.0 Galactic Quality Bar End-to-End Tests
+// ---------------------------------------------------------------------------
+
+#[test]
+fn v02_cli_compile_human_mode_shows_exact_parse_error_caret_and_sarif_000() {
+    let tmp = TempDir::new().expect("tempdir");
+    let bad_spec = tmp.path().join("broken_syntax.csn");
+    let out_dir = tmp.path().join("out");
+    fs::write(
+        &bad_spec,
+        "guard \"broken\" {\n    spec_id = \"broken-v1\"\n    unknown_field = 123\n}\n",
+    )
+    .expect("write broken spec");
+
+    let out = run_caisson(&[
+        "compile",
+        &bad_spec.to_string_lossy(),
+        "--out-dir",
+        &out_dir.to_string_lossy(),
+    ]);
+    assert!(!out.status.success(), "broken syntax must fail closed");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("CAISSON-DSL-000"),
+        "human stderr must include CAISSON-DSL-000 rule ID:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("unknown_field"),
+        "human stderr must display offending source line/error text:\n{stderr}"
+    );
+    assert!(
+        stderr.contains('^'),
+        "human stderr must render source caret diagnostic:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(":3:"),
+        "human stderr must render exact file:line:col location:\n{stderr}"
+    );
+
+    let sarif: Value = serde_json::from_str(
+        &fs::read_to_string(out_dir.join("check.sarif")).expect("read check.sarif"),
+    )
+    .expect("parse check.sarif");
+    assert_eq!(sarif["runs"][0]["results"][0]["ruleId"], "CAISSON-DSL-000");
+}
+
+#[test]
+fn v02_cli_compile_live_and_external_lineages_fail_closed_without_silent_fallback() {
+    let tmp = TempDir::new().expect("tempdir");
+    let spec = example_path("guards/cve_2026_41022_tls_clienthello.csn");
+
+    // Unless ftlc-caisson is installed with a valid pin, --jail-mode live and --lineage ftlc MUST fail closed!
+    let live_out_dir = tmp.path().join("live-out");
+    let live = run_caisson(&[
+        "compile",
+        &spec.to_string_lossy(),
+        "--out-dir",
+        &live_out_dir.to_string_lossy(),
+        "--jail-mode",
+        "live",
+    ]);
+    assert!(
+        !live.status.success(),
+        "--jail-mode live must fail closed when pinned ftlc-caisson is absent (zero silent fallback)"
+    );
+    let live_err = String::from_utf8_lossy(&live.stderr);
+    assert!(
+        live_err.contains("--lineage native"),
+        "fail-closed live diagnostic should explain `--lineage native`:\n{live_err}"
+    );
+    assert!(
+        !live_out_dir
+            .join("cve-2026-41022-tls-clienthello.wasm")
+            .exists(),
+        "no silent fallback .wasm may be emitted when live jail fails"
+    );
+
+    let ftlc_out_dir = tmp.path().join("ftlc-out");
+    let ftlc = run_caisson(&[
+        "compile",
+        &spec.to_string_lossy(),
+        "--out-dir",
+        &ftlc_out_dir.to_string_lossy(),
+        "--lineage",
+        "ftlc",
+    ]);
+    assert!(
+        !ftlc.status.success(),
+        "--lineage ftlc must fail closed without pinned ftlc"
+    );
+}
+
+#[test]
+fn v02_cli_init_all_8_templates_compile_verify_and_mcu_httpd_under_4kib() {
+    let tmp = TempDir::new().expect("tempdir");
+    let templates = [
+        "http1-guard",
+        "jsonrpc-mcp",
+        "mcu-httpd",
+        "mqtt",
+        "dns",
+        "tls-sni",
+        "modbus",
+        "c7-declassifier",
+    ];
+
+    for slug in templates {
+        let dir = tmp.path().join(slug);
+        let init = run_caisson(&["init", &dir.to_string_lossy(), "--template", slug, "--json"]);
+        assert_ok(&init, &format!("init --template {slug}"));
+        let init_v = parse_stdout_json(&init);
+        assert_eq!(init_v["template"], slug);
+        let created_rel = init_v["files_created"][0]
+            .as_str()
+            .expect("created template path");
+        let created_spec = dir.join(created_rel).to_string_lossy().into_owned();
+
+        // Compile every template
+        let out_dir = tmp.path().join(format!("out-{slug}"));
+        let comp = run_caisson(&[
+            "compile",
+            &created_spec,
+            "--out-dir",
+            &out_dir.to_string_lossy(),
+            "--json",
+        ]);
+        assert_ok(&comp, &format!("compile template {slug}"));
+        let comp_v = parse_stdout_json(&comp);
+        assert_eq!(comp_v["status"], "compiled");
+        assert_eq!(comp_v["facts_certified"], true);
+        let wasm_bytes = comp_v["primary_wasm_bytes"].as_u64().expect("wasm bytes");
+        if slug == "mcu-httpd" {
+            assert!(
+                wasm_bytes <= 4096,
+                "mcu-httpd Wasm MVP must stay <= 4 KiB Tier 0 ceiling, got {wasm_bytes}B"
+            );
+        } else {
+            assert!(wasm_bytes <= 65_536, "{slug} exceeded 64 KiB Wasm cap");
+        }
+
+        // Full Plane-B verification (NativeIrAndWasm 0-bit parity, 8/8 vacuity, PoV, 10k benign, linearity)
+        let ver = run_caisson(&[
+            "verify",
+            &created_spec,
+            "--mutants",
+            "64",
+            "--cohort",
+            "10000",
+            "--json",
+        ]);
+        assert_ok(&ver, &format!("verify template {slug}"));
+        let ver_v = parse_stdout_json(&ver);
+        assert_eq!(ver_v["status"], "verified", "template {slug} verify failed");
+        assert_eq!(
+            ver_v["wasm_gate"]["import_count"], 0,
+            "{slug} must have 0 WASI imports"
+        );
+        assert_eq!(
+            ver_v["proof_receipt"]["dual_lineage_mode"],
+            "NATIVE_IR_AND_WASM"
+        );
+        assert_eq!(ver_v["proof_receipt"]["zero_bit_divergence"], true);
+        assert_eq!(ver_v["proof_receipt"]["vacuity_families_killed"], 8);
+        assert_eq!(ver_v["proof_receipt"]["pov_bypasses"], 0);
+        assert_eq!(ver_v["proof_receipt"]["benign_divergence_pct"], 0.0);
+        assert!(
+            ver_v["proof_receipt"]["linearity_ratio_2n_over_n"]
+                .as_f64()
+                .expect("ratio")
+                <= 2.2
+        );
+        if slug == "mcu-httpd" {
+            assert!(
+                ver_v["wasm_gate"]["max_memory_pages"]
+                    .as_u64()
+                    .expect("pages")
+                    <= 1,
+                "mcu-httpd must stay within 1 linear memory page (64 KiB)"
+            );
+        }
+    }
+}
+
+#[test]
+fn v02_cli_verify_html_emits_zero_js_dark_light_svg_report() {
+    let tmp = TempDir::new().expect("tempdir");
+    let html_path = tmp.path().join("report.html");
+    let spec = example_path("guards/cve_2026_41022_tls_clienthello.csn");
+
+    let out = run_caisson(&[
+        "verify",
+        &spec.to_string_lossy(),
+        "--mutants",
+        "64",
+        "--cohort",
+        "10000",
+        "--html",
+        &html_path.to_string_lossy(),
+        "--json",
+    ]);
+    assert_ok(&out, "verify --html");
+    let v = parse_stdout_json(&out);
+    assert_eq!(v["status"], "verified");
+    assert!(v["html_path"].as_str().is_some());
+
+    let html = fs::read_to_string(&html_path).expect("read HTML report");
+    assert!(html.starts_with("<!DOCTYPE html>"));
+    assert!(html.contains("<svg "));
+    assert!(html.contains("@media (prefers-color-scheme: light)"));
+    assert!(html.contains("VERIFIED (PLANE-B CERTIFIED)"));
+    // Strict Zero-JS & Zero-External-CDN enforcement!
+    let lower = html.to_ascii_lowercase();
+    assert!(
+        !lower.contains("<script"),
+        "HTML report must contain zero <script> tags"
+    );
+    assert!(
+        !lower.contains("javascript:"),
+        "HTML report must contain zero javascript: URIs"
+    );
+    assert!(
+        !lower.contains("http://"),
+        "HTML report must contain zero external http:// URLs"
+    );
+    assert!(
+        !lower.contains("https://"),
+        "HTML report must contain zero external https:// URLs"
+    );
+}
+
+#[test]
+fn v02_cli_test_subcommand_checks_ir_wasm_parity_and_expect() {
+    let tmp = TempDir::new().expect("tempdir");
+    let init_dir = tmp.path().join("mcu");
+    let init = run_caisson(&[
+        "init",
+        &init_dir.to_string_lossy(),
+        "--template",
+        "mcu-httpd",
+        "--json",
+    ]);
+    assert_ok(&init, "init mcu-httpd");
+    let init_v = parse_stdout_json(&init);
+    let spec = init_dir.join(
+        init_v["files_created"][0]
+            .as_str()
+            .expect("created mcu-httpd filename"),
+    );
+
+    let benign_hex = hex::encode(b"GET /status HTTP/1.1\r\nHost: mcu.local\r\n\r\n");
+    let ok = run_caisson(&[
+        "test",
+        &spec.to_string_lossy(),
+        "--payload-hex",
+        &benign_hex,
+        "--expect",
+        "allow",
+        "--json",
+    ]);
+    assert_ok(&ok, "test benign allow");
+    let ok_v = parse_stdout_json(&ok);
+    assert_eq!(ok_v["allowed"], true);
+    assert_eq!(ok_v["ir_wasm_parity"], true);
+    assert_eq!(ok_v["passed"], true);
+
+    let smuggle_hex = hex::encode(
+        b"GET /status HTTP/1.1\r\nHost: mcu.local\r\n\r\nPOST /admin HTTP/1.1\r\nHost: mcu.local\r\n\r\n",
+    );
+    let deny = run_caisson(&[
+        "test",
+        &spec.to_string_lossy(),
+        "--payload-hex",
+        &smuggle_hex,
+        "--expect",
+        "deny",
+        "--json",
+    ]);
+    assert_ok(&deny, "test smuggling deny");
+    let deny_v = parse_stdout_json(&deny);
+    assert_eq!(deny_v["allowed"], false);
+    assert_eq!(deny_v["status_code"], 400);
+    assert_eq!(deny_v["ir_wasm_parity"], true);
+}
+
+#[test]
+fn v02_cli_mcp_server_all_7_tools_resources_and_path_confinement() {
+    use std::io::Write as _;
+    use std::process::Stdio;
+
+    let tmp = TempDir::new().expect("tempdir");
+    let ws = tmp.path();
+
+    // Prepare confined workspace fixtures + signing key + FROST IntentSeals for forge_bee & forge_declassifier
+    let key_path = ws.join("pub.key");
+    let pub_path = ws.join("pub.pub");
+    assert_ok(
+        &run_caisson(&[
+            "seal",
+            "keygen",
+            "--out-key",
+            &key_path.to_string_lossy(),
+            "--out-pubkey",
+            &pub_path.to_string_lossy(),
+        ]),
+        "keygen for mcp",
+    );
+
+    let tls_spec_ws = ws.join("tls.csn");
+    let c7_spec_ws = ws.join("c7.csn");
+    fs::copy(
+        example_path("guards/cve_2026_41022_tls_clienthello.csn"),
+        &tls_spec_ws,
+    )
+    .expect("copy tls spec");
+    fs::copy(
+        example_path("declassifiers/mcp_github_issue_declassifier.csn"),
+        &c7_spec_ws,
+    )
+    .expect("copy c7 spec");
+
+    let bee_seal = ws.join("bee-seal.json");
+    let c7_seal = ws.join("c7-seal.json");
+    let now_s = TEST_NOW_UNIX.to_string();
+    assert_ok(
+        &run_caisson(&[
+            "seal",
+            "mint-frost",
+            "--spec",
+            &tls_spec_ws.to_string_lossy(),
+            "--out",
+            &bee_seal.to_string_lossy(),
+            "--now",
+            &now_s,
+        ]),
+        "mint bee seal",
+    );
+    assert_ok(
+        &run_caisson(&[
+            "seal",
+            "mint-frost",
+            "--spec",
+            &c7_spec_ws.to_string_lossy(),
+            "--out",
+            &c7_seal.to_string_lossy(),
+            "--now",
+            &now_s,
+        ]),
+        "mint c7 seal",
+    );
+
+    let smuggle_hex = hex::encode(
+        b"POST /api HTTP/1.1\r\nHost: a.local\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+    );
+
+    let requests = [
+        serde_json::json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"e2e","version":"0.2.0"}}}),
+        serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+        serde_json::json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
+        serde_json::json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_templates","arguments":{"include_source":false}}}),
+        serde_json::json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"inspect_ftlc_invariants","arguments":{}}}),
+        serde_json::json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"compile_csn","arguments":{"path":"tls.csn","out_dir":"compiled-out"}}}),
+        serde_json::json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"fuzz_differential","arguments":{"path":"tls.csn","mutants":60,"benign_samples":16}}}),
+        serde_json::json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"verify_wasm_shield","arguments":{"path":"tls.csn","mutants":64,"cohort":10000,"html_out":"verify-report.html"}}}),
+        serde_json::json!({"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"forge_bee","arguments":{"spec_path":"tls.csn","out_bee":"out.bee","intent_seal_path":"bee-seal.json","key_path":"pub.key","mutants":64,"cohort":10000,"now":TEST_NOW_UNIX}}}),
+        serde_json::json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"forge_declassifier","arguments":{"spec_path":"c7.csn","out_wasm":"c7.wasm","out_manifest":"c7.manifest.json","intent_seal_path":"c7-seal.json","key_path":"pub.key","mutants":64,"cohort":10000,"now":TEST_NOW_UNIX}}}),
+        serde_json::json!({"jsonrpc":"2.0","id":10,"method":"resources/list","params":{}}),
+        serde_json::json!({"jsonrpc":"2.0","id":11,"method":"resources/read","params":{"uri":"caisson://templates/mcu-httpd"}}),
+        // Path confinement escape test (MUST fail closed with isError=true!)
+        serde_json::json!({"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"compile_csn","arguments":{"path":"../../etc/passwd"}}}),
+        // Inline fuzz_differential on HTTP smuggling payload
+        serde_json::json!({"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"fuzz_differential","arguments":{"source":"guard \"g\" { spec_id = \"g-1\" version = \"1.0.0\" kind = \"BEE_SHIELD_ENVOY_WASM\" predicate_summary = \"http\" expected_deny_status_codes = [400] bounds { max_input_bytes = 2048 max_output_bytes = 64 max_fuel = 50000 max_memory_pages = 1 max_stack_bytes = 8192 } rules { max_length(2048, deny = 400) reject_http_smuggling(deny = 400) forbid_trailing_bytes(deny = 400) } }","mutants":60,"benign_samples":8,"payloads_hex":[smuggle_hex]}}}),
+    ];
+
+    let mut child = Command::new(CAISSON_BIN)
+        .args(["mcp", "--workspace-root", &ws.to_string_lossy()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn caisson mcp");
+
+    {
+        let stdin = child.stdin.as_mut().expect("mcp stdin");
+        for req in &requests {
+            writeln!(stdin, "{}", serde_json::to_string(req).expect("serialize"))
+                .expect("write mcp req");
+        }
+    }
+    let output = child.wait_with_output().expect("wait caisson mcp");
+    assert_ok(&output, "caisson mcp");
+
+    let lines: Vec<Value> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).expect("valid JSON-RPC response"))
+        .collect();
+    assert_eq!(
+        lines.len(),
+        13,
+        "expected 13 responses (1 notification omitted)"
+    );
+
+    // 1. initialize
+    assert_eq!(lines[0]["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(lines[0]["result"]["serverInfo"]["name"], "caisson");
+    // 2. tools/list has all 7 tools
+    let tools = lines[1]["result"]["tools"].as_array().expect("tools");
+    assert_eq!(tools.len(), 7);
+    // 3. list_templates returns 8 templates
+    assert_eq!(lines[2]["result"]["isError"], false);
+    assert_eq!(lines[2]["result"]["structuredContent"]["count"], 8);
+    // 4. inspect_ftlc_invariants
+    assert_eq!(lines[3]["result"]["isError"], false);
+    assert_eq!(
+        lines[3]["result"]["structuredContent"]["unsafe_code_forbidden"],
+        true
+    );
+    // 5. compile_csn
+    assert_eq!(lines[4]["result"]["isError"], false);
+    assert_eq!(
+        lines[4]["result"]["structuredContent"]["status"],
+        "compiled"
+    );
+    assert!(ws.join("compiled-out/facts.json").is_file());
+    // 6. fuzz_differential
+    assert_eq!(lines[5]["result"]["isError"], false);
+    assert_eq!(lines[5]["result"]["structuredContent"]["status"], "passed");
+    assert_eq!(
+        lines[5]["result"]["structuredContent"]["divergences_count"],
+        0
+    );
+    // 7. verify_wasm_shield + zero-JS HTML
+    assert_eq!(lines[6]["result"]["isError"], false);
+    assert_eq!(
+        lines[6]["result"]["structuredContent"]["status"],
+        "verified"
+    );
+    assert!(ws.join("verify-report.html").is_file());
+    // 8. forge_bee
+    assert_eq!(lines[7]["result"]["isError"], false);
+    assert_eq!(lines[7]["result"]["structuredContent"]["status"], "forged");
+    assert!(ws.join("out.bee").is_file());
+    // 9. forge_declassifier
+    assert_eq!(lines[8]["result"]["isError"], false);
+    assert_eq!(lines[8]["result"]["structuredContent"]["status"], "forged");
+    assert_eq!(
+        lines[8]["result"]["structuredContent"]["wasi_import_count"],
+        0
+    );
+    assert!(ws.join("c7.wasm").is_file());
+    // 10. resources/list (>= 10 resources: invariants + templates + 8 slugs)
+    assert!(
+        lines[9]["result"]["resources"]
+            .as_array()
+            .expect("res")
+            .len()
+            >= 10
+    );
+    // 11. resources/read mcu-httpd
+    assert!(lines[10]["result"]["contents"][0]["text"]
+        .as_str()
+        .expect("text")
+        .contains("mcu-wifi-httpd-guard"));
+    // 12. Path confinement rejected ../../etc/passwd
+    assert_eq!(lines[11]["result"]["isError"], true);
+    assert!(lines[11]["result"]["structuredContent"]["error"]
+        .as_str()
+        .expect("err")
+        .contains("escapes confined MCP workspace root"));
+    // 13. Live custom payload fuzz_differential rejected CL.TE smuggling with 0-bit parity
+    assert_eq!(lines[12]["result"]["isError"], false);
+    assert_eq!(lines[12]["result"]["structuredContent"]["status"], "passed");
+    assert_eq!(
+        lines[12]["result"]["structuredContent"]["custom_payload_results"][0]["allowed"],
+        false
+    );
+    assert_eq!(
+        lines[12]["result"]["structuredContent"]["custom_payload_results"][0]["parity"],
+        true
+    );
+}
+
+#[test]
+fn v02_cli_shearwall_v02_guard_and_declassifier_compile_and_forge_rc0() {
+    let tmp = TempDir::new().expect("tempdir");
+    let guard_path = tmp.path().join("caisson-guard.csn");
+    let c7_path = tmp.path().join("caisson-declassifier.csn");
+
+    fs::write(
+        &guard_path,
+        r#"# CAISSON LangSec Boundary-Guard Specification (.csn v1)
+guard "shearwall-ingress-http-guard" {
+    spec_id = "shearwall-ingress-http-v1"
+    version = "1.0.0"
+    kind = "BEE_SHIELD_ENVOY_WASM"
+    predicate_summary = "Reject HTTP/1.1 CL.TE request smuggling, obs-fold headers, path traversal, and oversized frames"
+    expected_deny_status_codes = [400, 403]
+
+    bounds {
+        max_input_bytes = 8192
+        max_output_bytes = 256
+        max_fuel = 50000
+        max_memory_pages = 16
+        max_stack_bytes = 16384
+    }
+
+    rules {
+        max_length(8192, deny = 400)
+        reject_http_smuggling(deny = 400)
+        deny_regex(name = "forbid_obs_fold", pattern = "\\r\\n[ \\t]+", deny = 400)
+        deny_regex(name = "forbid_path_traversal", pattern = "\\.\\./|%2e%2e", deny = 403)
+    }
+}
+"#,
+    )
+    .expect("write guard");
+
+    fs::write(
+        &c7_path,
+        r#"# CAISSON LangSec C7 Zero-Secret Declassifier Specification (.csn v1)
+declassifier "shearwall-mcp-c7-declassifier" {
+    spec_id = "shearwall-mcp-c7-v1"
+    version = "1.0.0"
+    kind = "CAPLOCK_C7_DECLASSIFIER"
+    target_symbols = ["caisson_transduce"]
+    predicate_summary = "Parse untrusted MCP tool output JSON and re-emit finite low-entropy RFC 8785 JCS enum"
+    expected_deny_status_codes = [400, 422]
+
+    bounds {
+        max_input_bytes = 16384
+        max_output_bytes = 512
+        max_fuel = 50000
+        max_memory_pages = 16
+        max_stack_bytes = 16384
+    }
+
+    rules {
+        max_length(16384, deny = 400)
+        deny_regex(name = "forbid_prompt_override", pattern = "(?i)ignore previous instructions|system prompt", deny = 422)
+    }
+
+    output_schema "shearwall_mcp_enum_v1" {
+        max_depth = 4
+        reject_duplicate_keys = true
+        field "action_class" = enum("read", "search", "triage", "verify", "deny")
+        field "risk_level" = enum("low", "medium", "high", "critical")
+        field "item_count" = u64_range(0, 64)
+        field "safe_target_id" = ascii_id(max_len = 64)
+    }
+}
+"#,
+    )
+    .expect("write c7");
+
+    let key_path = tmp.path().join("pub.key");
+    let pub_path = tmp.path().join("pub.pub");
+    assert_ok(
+        &run_caisson(&[
+            "seal",
+            "keygen",
+            "--out-key",
+            &key_path.to_string_lossy(),
+            "--out-pubkey",
+            &pub_path.to_string_lossy(),
+        ]),
+        "keygen",
+    );
+
+    let now_s = TEST_NOW_UNIX.to_string();
+    let g_seal = tmp.path().join("g-seal.json");
+    let c_seal = tmp.path().join("c-seal.json");
+    assert_ok(
+        &run_caisson(&[
+            "seal",
+            "mint-frost",
+            "--spec",
+            &guard_path.to_string_lossy(),
+            "--out",
+            &g_seal.to_string_lossy(),
+            "--now",
+            &now_s,
+        ]),
+        "mint guard seal",
+    );
+    assert_ok(
+        &run_caisson(&[
+            "seal",
+            "mint-frost",
+            "--spec",
+            &c7_path.to_string_lossy(),
+            "--out",
+            &c_seal.to_string_lossy(),
+            "--now",
+            &now_s,
+        ]),
+        "mint c7 seal",
+    );
+
+    // 1. Compile both with RC=0
+    assert_ok(
+        &run_caisson(&[
+            "compile",
+            &guard_path.to_string_lossy(),
+            "--out-dir",
+            &tmp.path().join("out-g").to_string_lossy(),
+            "--json",
+        ]),
+        "compile shearwall guard",
+    );
+    assert_ok(
+        &run_caisson(&[
+            "compile",
+            &c7_path.to_string_lossy(),
+            "--out-dir",
+            &tmp.path().join("out-c7").to_string_lossy(),
+            "--json",
+        ]),
+        "compile shearwall declassifier",
+    );
+
+    // 2. Forge signed .bee from generic SHEARWALL guard via CLI overrides (RC=0)
+    let out_bee = tmp.path().join("shearwall.bee");
+    assert_ok(
+        &run_caisson(&[
+            "forge-bee",
+            &guard_path.to_string_lossy(),
+            "--out-bee",
+            &out_bee.to_string_lossy(),
+            "--mutants",
+            "64",
+            "--cohort",
+            "10000",
+            "--cve-id",
+            "CVE-2026-51904",
+            "--disclosure-date",
+            "2026-12-18",
+            "--target-purl",
+            "pkg:deb/debian/nginx@1.24.0",
+            "--intent-seal",
+            &g_seal.to_string_lossy(),
+            "--key",
+            &key_path.to_string_lossy(),
+            "--now",
+            &now_s,
+            "--json",
+        ]),
+        "forge-bee shearwall guard",
+    );
+    assert_ok(
+        &run_caisson(&[
+            "verify-bee",
+            &out_bee.to_string_lossy(),
+            "--pubkey",
+            &pub_path.to_string_lossy(),
+            "--now",
+            &now_s,
+            "--json",
+        ]),
+        "verify-bee shearwall guard",
+    );
+
+    // 3. Forge signed C7 declassifier from SHEARWALL declassifier (RC=0)
+    let out_wasm = tmp.path().join("shearwall-c7.wasm");
+    let out_manifest = tmp.path().join("shearwall-c7.manifest.json");
+    assert_ok(
+        &run_caisson(&[
+            "forge-declassifier",
+            &c7_path.to_string_lossy(),
+            "--out-wasm",
+            &out_wasm.to_string_lossy(),
+            "--out-manifest",
+            &out_manifest.to_string_lossy(),
+            "--mutants",
+            "64",
+            "--cohort",
+            "10000",
+            "--intent-seal",
+            &c_seal.to_string_lossy(),
+            "--key",
+            &key_path.to_string_lossy(),
+            "--now",
+            &now_s,
+            "--json",
+        ]),
+        "forge-declassifier shearwall c7",
+    );
+    assert_ok(
+        &run_caisson(&[
+            "verify-declassifier",
+            &out_manifest.to_string_lossy(),
+            "--wasm",
+            &out_wasm.to_string_lossy(),
+            "--pubkey",
+            &pub_path.to_string_lossy(),
+            "--now",
+            &now_s,
+            "--json",
+        ]),
+        "verify-declassifier shearwall c7",
+    );
+}
+
+#[test]
+fn v02_cli_demo_stage_d_mcu_differential_smuggling() {
+    let out = run_caisson(&["demo", "--json"]);
+    assert_ok(&out, "demo --json stage d");
+    let v = parse_stdout_json(&out);
+    let d = &v["stage_d_live_differential_smuggling"];
+    assert_eq!(d["template"], "mcu-httpd");
+    assert!(d["wasm_bytes"].as_u64().expect("wasm_bytes") <= 4096);
+    assert_eq!(d["wasi_import_count"], 0);
+    assert!(d["max_memory_pages"].as_u64().expect("pages") <= 1);
+    assert_eq!(d["differential_divergences"], 0);
+    assert_eq!(d["benign_request_allowed"], true);
+    assert_eq!(d["cl_te_smuggling_rejected"], true);
+    assert_eq!(d["trailing_bytes_smuggling_rejected"], true);
+    assert_eq!(d["path_traversal_rejected"], true);
 }

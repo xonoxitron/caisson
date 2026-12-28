@@ -24,6 +24,8 @@ pub const SARIF_FINGERPRINT_DOMAIN_SEP: &[u8] = b"caisson.sarif.fingerprint/v1\0
 
 // === Canonical CAISSON SARIF Rule IDs ===
 
+/// Frontend syntax/parse/IR diagnostic rule emitted on `.csn` or `.caisson.cpp` parse failures.
+pub const RULE_CAISSON_DSL_000: &str = "CAISSON-DSL-000";
 /// Safe-dialect rule: raw pointer arithmetic, `reinterpret_cast`, `const_cast`, or C-style casts.
 pub const RULE_CAISSON_DSL_001: &str = "CAISSON-DSL-001";
 /// Safe-dialect rule: dynamic heap or unbounded stack allocation (`malloc`/`new`/`alloca`/VLAs).

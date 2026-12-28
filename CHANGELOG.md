@@ -6,6 +6,39 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-28
+
+### Added (P0/P1 Audit Fixes, Genuine IR-vs-Wasm Differential Verifier, Zero-Dep Stdio MCP Server, 8-Template Protocol Shield Library & Zero-JS HTML Reports)
+
+- **Genuine IR-vs-Wasm Dual-Lineage Differential Verifier (`caisson-dsl::ir_eval`, `caisson-verify`, `caisson-protocol`):**
+  - Added an independent pure-Rust Direct IR Abstract Interpreter (`crates/caisson-dsl/src/ir_eval.rs`) evaluating `TransducerIr` directly without Wasm codegen.
+  - Added `DualLineageMode::NativeIrAndWasm` and `check_ir_vs_wasm_equivalence`: Plane-B native verification now cross-checks the independent Direct IR Interpreter against the compiled Wasm MVP bytecode executed in `wasmi` (zero rubber-stamping; catches shared Wasm codegen or fuel bugs immediately).
+  - Upgraded `build_http_smuggling_checker` in `crates/caisson-dsl/src/wasm_codegen.rs` with a zero-overshoot 16-byte word-pair SWAR scanner + single-load `i32.load16_u == 0x0A0D` CRLF validation + loop-fused short-literal traversal matching, cutting 8 KiB HTTP smuggling peak fuel by **26.5%** (`48,623 -> 35,724` fuel, `1.972x <= 2.20x`).
+- **Real Recursive-Descent `.caisson.cpp` Parser & Rich Caret Diagnostics (`caisson-dsl`, `caisson-cli`):**
+  - Replaced substring heuristics in `.caisson.cpp` parsing with a full structural recursive-descent C++23 parser (`crates/caisson-dsl/src/cpp_parser.rs`) that strips comments/strings properly and fails closed on unrecognized C++ constructs.
+  - Added exact `file:line:col` caret diagnostics (`format_diagnostic_snippet`) rendered in human mode on `caisson compile` AND emitted under `CAISSON-DSL-000` in `check.sarif`.
+- **Non-Silent `ForbidTrailingBytes` Across All 8 Protocol Domains (`caisson-protocol`, `caisson-dsl`, `caisson-verify`):**
+  - Added native framing rules `json_frame`, `mqtt_packet_frame`, `dns_packet_frame`, `modbus_tcp_frame`, and `length_prefixed_frame` across parser, IR, Direct IR Interpreter, Wasm MVP codegen, C++23 codegen, PoV mutators, and 8-family vacuity killer.
+  - Enforced `ForbidTrailingBytes` genuinely across ALL protocols (HTTP/1.1 `Content-Length` & chunked, JSON-RPC/MCP, MQTT varint, DNS RFC 1035, Modbus TCP MBAP, TLS ClientHello, length-prefixed, and fixed-offset binary) and rejected orphan `forbid_trailing_bytes` rules with no framing semantics.
+- **Fail-Closed Plane-A Jail & Explicit Lineage Selection (`caisson-jail`, `caisson-cli`):**
+  - Eliminated silent empty-Wasm fallback in `JailMode::Live`; added `compile_portable_cpp_with_clang_wasm` and `--lineage native|ftlc|clang` on `caisson compile` so missing external toolchains fail closed with clear guidance unless `--lineage native` is explicitly chosen.
+- **Full `SHEARWALL v0.2.0` Native Interoperability (`caisson-cli`, `caisson-verify`):**
+  - Added `--cve-id`, `--disclosure-date`, and `--target-purl` overrides on `caisson forge-bee` and schema-generic C7 duplicate-key vacuity probes so exact `SHEARWALL v0.2.0` `caisson-guard.csn` and `caisson-declassifier.csn` specs compile, verify, and forge cleanly with `RC=0`.
+- **Native Zero-Dep Stdio JSON-RPC 2.0 MCP Server (`caisson mcp`):**
+  - Pure-stdlib `#![forbid(unsafe_code)]` stdio MCP server (`2025-11-25` / `2025-06-18`, 1 MiB bounded line reads, NUL rejection, strict `--workspace-root` path confinement) exposing **7 tools** (`compile_csn`, `verify_wasm_shield`, `fuzz_differential`, `forge_bee`, `forge_declassifier`, `list_templates`, `inspect_ftlc_invariants`) and `caisson://` resources (`invariants`, `templates`, `templates/<slug>`).
+- **8-Template Built-In Protocol Shield Library, `caisson test`, Stage D `caisson demo` & Zero-JS HTML+SVG Reports:**
+  - Added `caisson init --template http1-guard|jsonrpc-mcp|mcu-httpd|mqtt|dns|tls-sni|modbus|c7-declassifier` (`--list-templates`), including **`mcu-httpd`** (`3,550 B <= 4 KiB` Wasm MVP, `1` page = `64 KiB`, `0` WASI imports, zero heap for Tier-0 ESP32/STM32/RP2040 devices) and **`jsonrpc-mcp`**.
+  - Added `caisson test <SPEC> --payload/--payload-hex [--expect allow|deny]` for live single-payload IR-vs-Wasm parity checking.
+  - Added Stage D to `caisson demo` demonstrating live differential fuzzing (`84` cases, `0` divergences) and CL.TE / trailing-byte / traversal smuggling rejection inside `3,550 B` `mcu-httpd`.
+  - Added standalone zero-JS Dark/Light HTML+SVG LangSec Verification Reports (`caisson verify --html <PATH>`).
+- **CI/CD & Repo Hygiene Hardening (`scripts/check_repo.py`, `.github/workflows/`):**
+  - Added `scripts/check_repo.py --strict-security` and pinned 100% of GitHub Actions workflows to 40-char Node-24 commit SHAs with `persist-credentials: false`, `ubuntu-24.04`, and live CLI+MCP smoke checks.
+
+### Verification & Release Benchmarks (`v0.2.0`)
+
+- **Tests:** **`289 / 289`** workspace tests passing (`intentseal-verify` 34 [`31 / 31` `#![no_std]`], `caisson-protocol` 55, `caisson-dsl` 44, `caisson-jail` 38, `caisson-verify` 52, `caisson-sign` 32, `caisson-cli` 34; `0` failed, `0` warnings across `fmt`, `clippy -D warnings`, `rustdoc`, and `scripts/check_repo.py --strict-security`).
+- **Live `--release` Benchmarks (`linux/x86_64`, `caisson bench --iterations 100 --json` & `demo --json`):** `283.58 us` p50 compile + dual Wasm MVP emit (`2,933 ops/sec`), `15.91 us` p50 `wasmparser` gate (`60,070 ops/sec`), `6.83 us` p50 `wasmi` `.bee` TLS guard (`139,843 ops/sec`, `243` fuel), `16.57 us` p50 `wasmi` C7 JCS declassifier (`52,837 ops/sec`, `8,274` fuel), worst-case `1..=16 KiB` linearity `1.972x <= 2.20x` (`1.000x` TLS / `1.496x` C7 / `1.972x` HTTP at `35,724` peak fuel), and `157 ms` full 4-stage `caisson demo --json`.
+
 ## [0.1.1] - 2026-12-27
 
 ### Added (Enterprise Brand Identity, Adaptive Vector SVG Suite & SEO/SEM Polish)

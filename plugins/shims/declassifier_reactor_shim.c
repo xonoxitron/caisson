@@ -2,7 +2,7 @@
  * Copyright 2026 Matteo Pisani (@xonoxitron)
  *
  * Minimal audited zero-import Wasm MVP reactor shim for CAPLOCK C7 declassifiers.
- * Exports ONLY `caisson_abi_v1`, `caisson_transduce`, and linear `memory` — ZERO imports!
+ * Exports ONLY `caisson_abi_v1`, `caisson_transduce`, and linear `memory` -- ZERO imports!
  */
 
 #include <stddef.h>

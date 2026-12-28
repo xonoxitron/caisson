@@ -1,4 +1,4 @@
-//! Implementation of `caisson bench [--iterations N] [--json]` — deterministic foundry
+//! Implementation of `caisson bench [--iterations N] [--json]` -- deterministic foundry
 //! microbenchmarks emitting `caisson.bench.report/v1`.
 
 use std::hint::black_box;

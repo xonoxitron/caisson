@@ -59,6 +59,12 @@ pub struct ForgeBeeArgs {
     pub publisher_id: String,
     /// Git commit SHA recorded in `ProofLockV1`.
     pub commit_sha: String,
+    /// Optional explicit CVE identifier override (when generic `.csn` guard omits `cve_id`).
+    pub cve_id_override: Option<String>,
+    /// Optional explicit disclosure date (`YYYY-MM-DD`) override.
+    pub disclosure_date_override: Option<String>,
+    /// Optional explicit target PURL override.
+    pub target_purl_override: Option<String>,
     /// Optional explicit Unix timestamp override.
     pub now: Option<u64>,
 }
@@ -273,21 +279,30 @@ pub fn run_forge_bee(args: ForgeBeeArgs, json: bool) -> Result<()> {
         );
     }
 
-    let cve_id = compiled
-        .spec
-        .cve_id
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("`.bee` guard spec requires `cve_id`"))?;
-    let disclosure_date = compiled
-        .spec
-        .disclosure_date
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("`.bee` guard spec requires `disclosure_date`"))?;
-    let target_purl = compiled
-        .spec
-        .target_purl
-        .clone()
-        .ok_or_else(|| anyhow::anyhow!("`.bee` guard spec requires `target_purl`"))?;
+    let cve_id = args
+        .cve_id_override
+        .or_else(|| compiled.spec.cve_id.clone())
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "`.bee` guard spec requires `cve_id` (or pass `--cve-id CVE-YYYY-NNNN`)"
+            )
+        })?;
+    let disclosure_date = args
+        .disclosure_date_override
+        .or_else(|| compiled.spec.disclosure_date.clone())
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "`.bee` guard spec requires `disclosure_date` (or pass `--disclosure-date YYYY-MM-DD`)"
+            )
+        })?;
+    let target_purl = args
+        .target_purl_override
+        .or_else(|| compiled.spec.target_purl.clone())
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "`.bee` guard spec requires `target_purl` (or pass `--target-purl pkg:...`)"
+            )
+        })?;
 
     let certified_facts = certify_facts_report(&compiled.facts_report, None);
     require_certified_facts(&certified_facts, None)
@@ -313,7 +328,7 @@ pub fn run_forge_bee(args: ForgeBeeArgs, json: bool) -> Result<()> {
         primary_wasm: &compiled.primary_wasm,
         secondary_wasm: &compiled.secondary_wasm,
         facts_report: &certified_facts,
-        dual_lineage_mode: DualLineageMode::NativeDualEmitter,
+        dual_lineage_mode: DualLineageMode::NativeIrAndWasm,
         boresight_seed: boresight_seed.as_ref(),
         benign_cohort: None,
     };
@@ -485,7 +500,7 @@ pub fn run_forge_declassifier(args: ForgeDeclassifierArgs, json: bool) -> Result
         primary_wasm: &compiled.primary_wasm,
         secondary_wasm: &compiled.secondary_wasm,
         facts_report: &certified_facts,
-        dual_lineage_mode: DualLineageMode::NativeDualEmitter,
+        dual_lineage_mode: DualLineageMode::NativeIrAndWasm,
         boresight_seed: None,
         benign_cohort: None,
     };

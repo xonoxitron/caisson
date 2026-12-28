@@ -1,6 +1,6 @@
 # CAISSON: Brand Identity, Visual System & GitHub SEO/SEM Playbook
 
-This guide codifies the visual identity, Dark/Light WCAG-verified color system, bespoke vector SVG asset suite (`assets/`), GitHub metadata (`gh repo edit`), cross-repo `xonoxitron` suite positioning, and SEO/SEM strategy for **CAISSON** (`v0.1.1`, `https://github.com/xonoxitron/caisson`).
+This guide codifies the visual identity, Dark/Light WCAG-verified color system, bespoke vector SVG asset suite (`assets/`), GitHub metadata (`gh repo edit`), cross-repo `xonoxitron` suite positioning, and SEO/SEM strategy for **CAISSON** (`v0.2.0`, `https://github.com/xonoxitron/caisson`).
 
 ---
 
@@ -41,9 +41,9 @@ All foreground ink and semantic accent tokens are mathematically verified for **
 | Badge Role | `labelColor` | `color` | Applied Badges in `README.md` |
 | :--- | :---: | :---: | :--- |
 | **Live Workflow Status** | `0B1117` | Dynamic (`10B981` pass) | `CI`, `Security Audit`, `Release` |
-| **Primary Foundry Accent** | `0B1117` | `E05A2B` | `Version v0.1.1`, `Rust MSRV 1.86` |
+| **Primary Foundry Accent** | `0B1117` | `E05A2B` | `Version v0.2.0`, `Rust MSRV 1.86` |
 | **LangSec / Wasm Tech Accent** | `0B1117` | `22D3EE` | `Core #![no_std]` |
-| **Verification / Safety Signal** | `0B1117` | `10B981` | `Safety #![forbid(unsafe_code)]`, `Tests 276 Passed` |
+| **Verification / Safety Signal** | `0B1117` | `10B981` | `Safety #![forbid(unsafe_code)]`, `Tests 289 Passed` |
 | **Neutral Governance** | `0B1117` | `131C26` | `License Apache-2.0` |
 
 ---
@@ -176,25 +176,26 @@ gh repo edit xonoxitron/caisson \
 | :---: | :--- | :---: | :---: | :--- | :--- |
 | `0A` | [`ASMIE`](https://github.com/xonoxitron/asmie) | `⚡` | `v0.5.0` | Silicon Vermilion `#FF541F` | Bare-metal Assembly/C99 LLM inference engine (2.9 KB MCU to 671B MoE); strictly outside CAISSON's zero-LLM TCB |
 | `0B` | [`BORESIGHT`](https://github.com/xonoxitron/boresight) | `🎯` | `v0.6.0` | Bore Vermilion `#FF622E` + Emerald `#5EC98B` | Offline threat intelligence, int8 vector search & SARIF enricher; exports untrusted `BoresightPovSeedV1` (`xonoxitron.caisson.pov-seed.v1`) |
-| `0C` | [`METAMORPH`](https://github.com/xonoxitron/metamorph) | `💀` | `v3.2.0` | Ice Cyan `#67B7D1` | Autonomous zero-day research & PoV factory; feeds untrusted PoV mutation seeds only (`NO_AI_AUTHORED_SPECS`) |
-| `1` | [`IRONFORGE`](https://github.com/xonoxitron/ironforge) | `🔥` | `v0.4.0` | Molten Orange `#FF5722` | Pre-deploy build, TR39/MCP context.lock, Datalog SBM & ProofLock foundry; ingests CAISSON `SBM/v1`, `FormalCertificateV1`, `proof.lock`, `CycloneDX 1.6` |
-| `2` | [**`CAISSON`**](https://github.com/xonoxitron/caisson) *(this repository)* | `🏗️` | `v0.1.1` | **Copper-Brick `#E05A2B` + Wasm Cyan `#22D3EE` + Emerald `#10B981`** | Watertight LangSec parser & Wasm sandbox foundry (`.bee` & C7 WASI) |
-| `3` | [`CAPLOCK`](https://github.com/xonoxitron/caplock) | `🔐` | `v0.4.0` | Electric Cyan `#00E5FF` + Violet `#7C4DFF` | Cross-OS L7 Biscuit capability proxy, FIDES taint & keyless LLM/MCP broker; enforces CAISSON C7 zero-import WASI declassifiers |
-| `4` | [`BULKHEAD`](https://github.com/xonoxitron/bulkhead) | `⚓` | `v0.4.0` | Naval Amber `#FFB300` + Crimson `#FF3D00` | Linux eBPF CO-RE flight recorder, Dinic min-cut containment & RAM-KEV; admits CAISSON `.bee` shields (`ttl <= 14d`) |
-| `5` | [`SHEARWALL`](https://github.com/xonoxitron/shearwall) | `🧱` | `v0.1.0` | Structural Teal `#2DD4BF` + Emerald `#34D399` | Silicon-to-Supercluster dynamic hardening engine, live probe & global compliance; emits starter `caisson-guard.csn` specs |
+| `0C` | [`METAMORPH`](https://github.com/xonoxitron/metamorph) | `💀` | `v3.3.0` | Ice Cyan `#67B7D1` | Autonomous zero-day research & PoV factory; feeds untrusted PoV mutation seeds only (`NO_AI_AUTHORED_SPECS`) |
+| `1` | [`IRONFORGE`](https://github.com/xonoxitron/ironforge) | `🔥` | `v0.5.0` | Molten Orange `#FF5722` | Pre-deploy build, TR39/MCP context.lock, Datalog SBM & ProofLock foundry; ingests CAISSON `SBM/v1`, `FormalCertificateV1`, `proof.lock`, `CycloneDX 1.6` |
+| `2` | [**`CAISSON`**](https://github.com/xonoxitron/caisson) *(this repository)* | `🏗️` | `v0.2.0` | **Copper-Brick `#E05A2B` + Wasm Cyan `#22D3EE` + Emerald `#10B981`** | Watertight LangSec parser & Wasm sandbox foundry (`.bee` & C7 WASI) |
+| `3` | [`CAPLOCK`](https://github.com/xonoxitron/caplock) | `🔐` | `v0.5.0` | Electric Cyan `#00E5FF` + Violet `#7C4DFF` | Cross-OS L7 Biscuit capability proxy, FIDES taint & keyless LLM/MCP broker; enforces CAISSON C7 zero-import WASI declassifiers |
+| `4` | [`BULKHEAD`](https://github.com/xonoxitron/bulkhead) | `⚓` | `v0.5.0` | Naval Amber `#FFB300` + Crimson `#FF3D00` | Linux eBPF CO-RE flight recorder, Dinic min-cut containment & RAM-KEV; admits CAISSON `.bee` shields (`ttl <= 14d`) |
+| `5` | [`SHEARWALL`](https://github.com/xonoxitron/shearwall) | `🧱` | `v0.2.0` | Structural Teal `#2DD4BF` + Emerald `#34D399` | Silicon-to-Supercluster dynamic hardening engine, live probe & global compliance; emits starter `caisson-guard.csn` specs |
 
 > See the [8-Pillar Dream Team Synergy Playbooks](https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md) for 6 copy-paste-ready multi-pillar deployment recipes.
 
 ---
 
-## 8. Verified Headline Proof Points (`v0.1.1`, `--release`, `linux/x86_64`)
+## 8. Verified Headline Proof Points (`v0.2.0`, `--release`, `linux/x86_64`)
 
 Safe to cite verbatim across GitHub Releases, conference slides, and social announcements:
 
-- **`6.55 us` p50 (`6.66 us` p95, `150,680 ops/sec`, `243` fuel)** fuel-metered `wasmi` `.bee` TLS ClientHello guard execution on a fresh `Store`.
-- **`15.48 us` p50 (`60,027 ops/sec`, `0` WASI imports)** `wasmparser` pure-MVP & import-allowlist bytecode verification (`CAISSON-WASM-001..005`).
-- **`15.70 us` p50 (`49,642 ops/sec`, `0` imports)** fuel-metered `wasmi` C7 MCP GitHub issue JCS declassifier parse-and-re-emit.
-- **`275.94 us` p50 (`3,473 ops/sec`, `435x` faster than the `120 ms` cold SLO)** full `.csn` safe-dialect gate + `--facts` certification + dual Wasm MVP emit (`702 B` `.wasm`, `384 B` static stack).
-- **`1.000x` (TLS) / `1.496x` (C7) / `1.985x` (HTTP)** adversarial scaling linearity across `1..=16 KiB` (strictly below the `<= 2.20x` ReDoS/complexity ceiling).
-- **`152 ms` total end-to-end `caisson demo --json`** spanning unsafe fixture SARIF rejection, `20,000` benign samples (`0.0%` divergence), `200` structural PoV mutants (`0` bypasses), `8/8` vacuity killer, `2` real RFC 9591 FROST 2-of-3 `IntentSeal/v1` seals, offline `.bee` verification, and `BuildTrustBundle/v1` DSSE pinning.
-- **`276 / 276` workspace tests PASS** (`31 / 31` `#![no_std]` `intentseal-verify`), **`#![forbid(unsafe_code)]`** across all `7/7` crates, `0` warnings across `rustfmt`, `clippy -D warnings`, and `rustdoc`, and **0 runtime LLMs in the TCB**.
+- **`6.83 us` p50 (`8.01 us` p95, `139,843 ops/sec`, `243` fuel)** fuel-metered `wasmi` `.bee` TLS ClientHello guard execution on a fresh `Store`.
+- **`15.91 us` p50 (`60,070 ops/sec`, `0` WASI imports)** `wasmparser` pure-MVP & import-allowlist bytecode verification (`CAISSON-WASM-001..005`).
+- **`16.57 us` p50 (`52,837 ops/sec`, `0` imports)** fuel-metered `wasmi` C7 MCP GitHub issue JCS declassifier parse-and-re-emit.
+- **`283.58 us` p50 (`2,933 ops/sec`, `423x` faster than the `120 ms` cold SLO)** full `.csn` safe-dialect gate + `--facts` certification + dual Wasm MVP emit (`702 B` `.wasm`, `384 B` static stack).
+- **`1.000x` (TLS) / `1.496x` (C7) / `1.972x` (HTTP 16B-SWAR at `35,724` peak fuel)** adversarial scaling linearity across `1..=16 KiB` (strictly below the `<= 2.20x` ReDoS/complexity ceiling).
+- **`3,550 B` (`<= 4 KiB`) Tier-0 `mcu-httpd` Wasm MVP shield** (`1` page = `64 KiB`, `0` WASI imports, zero heap) rejecting CL.TE smuggling, trailing smuggled bytes, and path traversal with `0` IR-vs-Wasm differential divergences.
+- **`157 ms` total 4-stage `caisson demo --json`** spanning unsafe fixture SARIF rejection, `20,000` benign samples (`0.0%` divergence), `200` structural PoV mutants (`0` bypasses), `8/8` vacuity killer, `2` real RFC 9591 FROST 2-of-3 `IntentSeal/v1` seals, offline `.bee` verification, `BuildTrustBundle/v1` DSSE pinning, and Stage D live differential smuggling rejection.
+- **`289 / 289` workspace tests PASS** (`31 / 31` `#![no_std]` `intentseal-verify`), **`#![forbid(unsafe_code)]`** across all `7/7` crates, `0` warnings across `rustfmt`, `clippy -D warnings`, `rustdoc`, and `scripts/check_repo.py --strict-security`, and **0 runtime LLMs in the TCB**.

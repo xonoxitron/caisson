@@ -169,7 +169,7 @@ checksum = "34fb07aac3b9f547c7af8dc897dfe73c10847b6c71130c364bdd7891d979c816"
 
 [[package]]
 name = "caisson-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -194,7 +194,7 @@ dependencies = [
 
 [[package]]
 name = "caisson-dsl"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "caisson-protocol",
@@ -210,7 +210,7 @@ dependencies = [
 
 [[package]]
 name = "caisson-jail"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "caisson-protocol",
@@ -226,7 +226,7 @@ dependencies = [
 
 [[package]]
 name = "caisson-protocol"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "base64",
  "blake3",
@@ -247,7 +247,7 @@ dependencies = [
 
 [[package]]
 name = "caisson-sign"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "base64",
  "blake3",
@@ -270,9 +270,10 @@ dependencies = [
 
 [[package]]
 name = "caisson-verify"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "blake3",
+ "caisson-dsl",
  "caisson-protocol",
  "hex",
  "proptest",
@@ -794,7 +795,7 @@ dependencies = [
 
 [[package]]
 name = "intentseal-verify"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "base64",
  "blake3",

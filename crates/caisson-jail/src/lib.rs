@@ -26,10 +26,10 @@ pub use crate::pin::{
     BinaryPinSection, FirstPartyPluginsSection, FtlcPinManifest, HardeningSection, UpstreamSection,
 };
 pub use crate::runner::{
-    check_forbidden_artifact_name, probe_host_capabilities, probe_jail_readiness,
-    probe_jail_readiness_with_pin, run_command_with_timeout, run_jailed_compile,
-    scrub_output_directory, JailCompileRequest, JailReadinessReport, MockArtifactBundle,
-    TimedCommandOutput, FORBIDDEN_OBJECT_EXTENSIONS,
+    check_forbidden_artifact_name, compile_portable_cpp_with_clang_wasm, probe_host_capabilities,
+    probe_jail_readiness, probe_jail_readiness_with_pin, run_command_with_timeout,
+    run_jailed_compile, scrub_output_directory, JailCompileRequest, JailReadinessReport,
+    MockArtifactBundle, TimedCommandOutput, FORBIDDEN_OBJECT_EXTENSIONS,
 };
 pub use crate::stage::{
     read_regular_file_hardened, read_relative_file_hardened, scan_spec_directives, stage_inputs,

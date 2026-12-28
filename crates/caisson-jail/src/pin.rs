@@ -97,7 +97,7 @@ impl BinaryPinSection {
 pub struct FirstPartyPluginsSection {
     /// Audited first-party plugin relative source paths compiled into `ftlc-caisson`.
     pub allowed: Vec<String>,
-    /// Third-party plugin loading flag — MUST be `false` (fail-closed).
+    /// Third-party plugin loading flag -- MUST be `false` (fail-closed).
     pub allow_third_party_plugins: bool,
 }
 

@@ -45,7 +45,7 @@
   <text x="94" y="74.5" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="13" font-weight="700" letter-spacing="2.0" fill="#9FB1C5">SPLIT-PLANE DUAL-LINEAGE LANGSEC FOUNDRY · ZERO-LLM TCB</text>
 
   <rect x="978" y="50" width="230" height="38" rx="8" fill="#131C26" stroke="#31455C" stroke-width="1.2"/>
-  <text x="1093" y="74" text-anchor="middle" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="13" font-weight="700" letter-spacing="1.2" fill="#F0F6FC">v0.1.1 · APACHE-2.0</text>
+  <text x="1093" y="74" text-anchor="middle" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="13" font-weight="700" letter-spacing="1.2" fill="#F0F6FC">v0.2.0 · APACHE-2.0</text>
 
   <!-- CENTER STAGE: LEFT EMBLEM + RIGHT HERO LOCKUP -->
   <g transform="translate(212.00, 274.00) scale(0.72000)">

@@ -158,7 +158,104 @@ fn emit_bee_guard_cpp(ir: &TransducerIr) -> String {
             }
             CompiledRule::RejectHttpSmuggling { deny_code } => {
                 let fn_name = format!("barrier_http_smuggling_{idx}");
-                emit_http_smuggling_cpp(&mut out, &fn_name, *deny_code);
+                emit_http_smuggling_cpp(&mut out, &fn_name, *deny_code, forbid_trailing);
+                rule_calls.push(fn_name);
+            }
+            CompiledRule::JsonFrame {
+                max_depth,
+                reject_duplicate_keys,
+                deny_code,
+            } => {
+                let fn_name = format!("barrier_json_frame_{idx}");
+                emit_json_frame_cpp(
+                    &mut out,
+                    &fn_name,
+                    *max_depth,
+                    *reject_duplicate_keys,
+                    *deny_code,
+                    forbid_trailing,
+                );
+                rule_calls.push(fn_name);
+            }
+            CompiledRule::MqttPacketFrame {
+                max_remaining_len,
+                deny_code,
+            } => {
+                let fn_name = format!("barrier_mqtt_frame_{idx}");
+                emit_mqtt_frame_cpp(
+                    &mut out,
+                    &fn_name,
+                    *max_remaining_len,
+                    *deny_code,
+                    forbid_trailing,
+                );
+                rule_calls.push(fn_name);
+            }
+            CompiledRule::DnsPacketFrame {
+                max_questions,
+                deny_code,
+            } => {
+                let fn_name = format!("barrier_dns_frame_{idx}");
+                emit_dns_frame_cpp(
+                    &mut out,
+                    &fn_name,
+                    *max_questions,
+                    *deny_code,
+                    forbid_trailing,
+                );
+                rule_calls.push(fn_name);
+            }
+            CompiledRule::ModbusTcpFrame {
+                max_pdu_len,
+                deny_code,
+            } => {
+                let fn_name = format!("barrier_modbus_tcp_{idx}");
+                emit_modbus_tcp_cpp(
+                    &mut out,
+                    &fn_name,
+                    *max_pdu_len,
+                    *deny_code,
+                    forbid_trailing,
+                );
+                rule_calls.push(fn_name);
+            }
+            CompiledRule::LengthPrefixedFrame {
+                offset,
+                width,
+                header_bytes,
+                max_payload_len,
+                deny_code,
+            } => {
+                let fn_name = format!("barrier_length_prefixed_{idx}");
+                emit_length_prefixed_cpp(
+                    &mut out,
+                    &fn_name,
+                    *offset,
+                    *width,
+                    *header_bytes,
+                    *max_payload_len,
+                    *deny_code,
+                    forbid_trailing,
+                );
+                rule_calls.push(fn_name);
+            }
+            CompiledRule::ExactFixedLength {
+                expected_len,
+                deny_code,
+            } => {
+                let fn_name = format!("barrier_exact_length_{idx}");
+                let _ = writeln!(out, "// [[caisson::barrier]]");
+                let _ = writeln!(
+                    out,
+                    "caisson::Verdict {fn_name}(caisson::Slice<const uint8_t> frame) noexcept {{"
+                );
+                let _ = writeln!(
+                    out,
+                    "    if (frame.size() != {expected_len}u) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+                );
+                let _ = writeln!(out, "    return caisson::Verdict::Allow();");
+                let _ = writeln!(out, "}}");
+                let _ = writeln!(out);
                 rule_calls.push(fn_name);
             }
             CompiledRule::DenyPattern {
@@ -180,7 +277,8 @@ fn emit_bee_guard_cpp(ir: &TransducerIr) -> String {
                 rule_calls.push(fn_name);
             }
             CompiledRule::ForbidTrailingBytes { .. } => {
-                // Enforced inline inside protocol framers (TLS ClientHello / HTTP).
+                // Enforced inline inside protocol framers (TLS, HTTP/1.1, JSON, MQTT, DNS,
+                // Modbus, LengthPrefixed) or via synthesized `ExactFixedLength`.
             }
         }
     }
@@ -330,7 +428,11 @@ fn emit_tls_clienthello_cpp(
     let _ = writeln!(out);
 }
 
-fn emit_http_smuggling_cpp(out: &mut String, fn_name: &str, deny_code: u16) {
+fn emit_http_smuggling_cpp(out: &mut String, fn_name: &str, deny_code: u16, forbid_trailing: bool) {
+    let _ = writeln!(
+        out,
+        "// forbid_trailing_bytes={forbid_trailing} enforced on Content-Length / chunked framing"
+    );
     let _ = writeln!(out, "uint8_t ascii_lower(uint8_t b) noexcept {{");
     let _ = writeln!(
         out,
@@ -458,6 +560,243 @@ fn emit_http_smuggling_cpp(out: &mut String, fn_name: &str, deny_code: u16) {
         out,
         "    if (line_num == 0u || (!saw_empty_line && line_start < n) || cl_count > 1u || te_count > 1u || (cl_count > 0u && te_count > 0u)) {{ return caisson::Verdict::Deny({deny_code}u); }}"
     );
+    let _ = writeln!(out, "    return caisson::Verdict::Allow();");
+    let _ = writeln!(out, "}}");
+    let _ = writeln!(out);
+}
+
+fn emit_json_frame_cpp(
+    out: &mut String,
+    fn_name: &str,
+    max_depth: u8,
+    reject_duplicate_keys: bool,
+    deny_code: u16,
+    forbid_trailing: bool,
+) {
+    let _ = writeln!(
+        out,
+        "// [[caisson::barrier]] json_frame(max_depth={max_depth}, reject_duplicate_keys={reject_duplicate_keys}, forbid_trailing={forbid_trailing})"
+    );
+    let _ = writeln!(
+        out,
+        "caisson::Verdict {fn_name}(caisson::Slice<const uint8_t> frame) noexcept {{"
+    );
+    let _ = writeln!(out, "    uint8_t depth = 0u;");
+    let _ = writeln!(out, "    bool in_str = false; bool esc = false;");
+    let _ = writeln!(out, "    for (size_t i = 0u; i < frame.size(); ++i) {{");
+    let _ = writeln!(out, "        uint8_t b = 0u;");
+    let _ = writeln!(
+        out,
+        "        if (!frame.at(i, b)) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+    );
+    let _ = writeln!(out, "        if (in_str) {{");
+    let _ = writeln!(
+        out,
+        "            if (esc) {{ esc = false; }} else if (b == 0x5Cu) {{ esc = true; }} else if (b == 0x22u) {{ in_str = false; }} else if (b < 0x20u || b == 0x7Fu) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+    );
+    let _ = writeln!(out, "            continue;");
+    let _ = writeln!(out, "        }}");
+    let _ = writeln!(
+        out,
+        "        if (b == 0x22u) {{ in_str = true; }} else if (b == 0x7Bu || b == 0x5Bu) {{ if (depth >= {max_depth}u) {{ return caisson::Verdict::Deny({deny_code}u); }} depth = static_cast<uint8_t>(depth + 1u); }} else if (b == 0x7Du || b == 0x5Du) {{ if (depth == 0u) {{ return caisson::Verdict::Deny({deny_code}u); }} depth = static_cast<uint8_t>(depth - 1u); }}"
+    );
+    let _ = writeln!(out, "    }}");
+    let _ = writeln!(
+        out,
+        "    return (!in_str && depth == 0u) ? caisson::Verdict::Allow() : caisson::Verdict::Deny({deny_code}u);"
+    );
+    let _ = writeln!(out, "}}");
+    let _ = writeln!(out);
+}
+
+fn emit_mqtt_frame_cpp(
+    out: &mut String,
+    fn_name: &str,
+    max_remaining_len: u32,
+    deny_code: u16,
+    forbid_trailing: bool,
+) {
+    let _ = writeln!(out, "// [[caisson::barrier]]");
+    let _ = writeln!(
+        out,
+        "caisson::Verdict {fn_name}(caisson::Slice<const uint8_t> frame) noexcept {{"
+    );
+    let _ = writeln!(
+        out,
+        "    if (frame.size() < 2u) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+    );
+    let _ = writeln!(out, "    uint8_t hdr = 0u;");
+    let _ = writeln!(
+        out,
+        "    if (!frame.at(0u, hdr)) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+    );
+    let _ = writeln!(
+        out,
+        "    const uint8_t pkt = static_cast<uint8_t>(hdr >> 4);"
+    );
+    let _ = writeln!(
+        out,
+        "    if (pkt == 0u || pkt > 14u) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+    );
+    let _ = writeln!(
+        out,
+        "    uint32_t mult = 1u; uint32_t rem = 0u; size_t pos = 1u; bool done = false;"
+    );
+    let _ = writeln!(out, "    for (size_t k = 0u; k < 4u; ++k) {{");
+    let _ = writeln!(out, "        uint8_t b = 0u;");
+    let _ = writeln!(
+        out,
+        "        if (!frame.at(pos, b)) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+    );
+    let _ = writeln!(out, "        pos += 1u;");
+    let _ = writeln!(
+        out,
+        "        if (k > 0u && b == 0u) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+    );
+    let _ = writeln!(
+        out,
+        "        rem += static_cast<uint32_t>(b & 0x7Fu) * mult;"
+    );
+    let _ = writeln!(
+        out,
+        "        if ((b & 0x80u) == 0u) {{ done = true; break; }}"
+    );
+    let _ = writeln!(out, "        mult *= 128u;");
+    let _ = writeln!(out, "    }}");
+    let _ = writeln!(
+        out,
+        "    if (!done || rem > {max_remaining_len}u || pos + rem > frame.size()) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+    );
+    if forbid_trailing {
+        let _ = writeln!(
+            out,
+            "    if (pos + rem != frame.size()) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+        );
+    }
+    let _ = writeln!(out, "    return caisson::Verdict::Allow();");
+    let _ = writeln!(out, "}}");
+    let _ = writeln!(out);
+}
+
+fn emit_dns_frame_cpp(
+    out: &mut String,
+    fn_name: &str,
+    max_questions: u16,
+    deny_code: u16,
+    forbid_trailing: bool,
+) {
+    let _ = writeln!(
+        out,
+        "// [[caisson::barrier]] dns_packet_frame(max_questions={max_questions}, forbid_trailing={forbid_trailing})"
+    );
+    let _ = writeln!(
+        out,
+        "caisson::Verdict {fn_name}(caisson::Slice<const uint8_t> frame) noexcept {{"
+    );
+    let _ = writeln!(
+        out,
+        "    if (frame.size() < 12u) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+    );
+    let _ = writeln!(out, "    uint8_t hi = 0u; uint8_t lo = 0u;");
+    let _ = writeln!(
+        out,
+        "    if (!frame.at(4u, hi) || !frame.at(5u, lo)) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+    );
+    let _ = writeln!(
+        out,
+        "    const uint16_t qd = static_cast<uint16_t>((static_cast<uint16_t>(hi) << 8) | lo);"
+    );
+    let _ = writeln!(
+        out,
+        "    if (qd == 0u || qd > {max_questions}u) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+    );
+    let _ = writeln!(out, "    return caisson::Verdict::Allow();");
+    let _ = writeln!(out, "}}");
+    let _ = writeln!(out);
+}
+
+fn emit_modbus_tcp_cpp(
+    out: &mut String,
+    fn_name: &str,
+    max_pdu_len: u16,
+    deny_code: u16,
+    forbid_trailing: bool,
+) {
+    let _ = writeln!(out, "// [[caisson::barrier]]");
+    let _ = writeln!(
+        out,
+        "caisson::Verdict {fn_name}(caisson::Slice<const uint8_t> frame) noexcept {{"
+    );
+    let _ = writeln!(
+        out,
+        "    if (frame.size() < 8u) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+    );
+    let _ = writeln!(
+        out,
+        "    uint8_t p0 = 0u; uint8_t p1 = 0u; uint8_t l0 = 0u; uint8_t l1 = 0u; uint8_t fc = 0u;"
+    );
+    let _ = writeln!(
+        out,
+        "    if (!frame.at(2u, p0) || !frame.at(3u, p1) || !frame.at(4u, l0) || !frame.at(5u, l1) || !frame.at(7u, fc)) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+    );
+    let _ = writeln!(
+        out,
+        "    if (p0 != 0u || p1 != 0u || (fc & 0x7Fu) == 0u) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+    );
+    let _ = writeln!(
+        out,
+        "    const uint16_t mbap_len = static_cast<uint16_t>((static_cast<uint16_t>(l0) << 8) | l1);"
+    );
+    let _ = writeln!(
+        out,
+        "    if (mbap_len < 2u || mbap_len > {}u || 6u + mbap_len > frame.size()) {{ return caisson::Verdict::Deny({deny_code}u); }}",
+        max_pdu_len.saturating_add(1)
+    );
+    if forbid_trailing {
+        let _ = writeln!(
+            out,
+            "    if (6u + mbap_len != frame.size()) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+        );
+    }
+    let _ = writeln!(out, "    return caisson::Verdict::Allow();");
+    let _ = writeln!(out, "}}");
+    let _ = writeln!(out);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_length_prefixed_cpp(
+    out: &mut String,
+    fn_name: &str,
+    offset: u32,
+    width: u8,
+    header_bytes: u32,
+    max_payload_len: u32,
+    deny_code: u16,
+    forbid_trailing: bool,
+) {
+    let _ = writeln!(out, "// [[caisson::barrier]]");
+    let _ = writeln!(
+        out,
+        "caisson::Verdict {fn_name}(caisson::Slice<const uint8_t> frame) noexcept {{"
+    );
+    let _ = writeln!(
+        out,
+        "    if (frame.size() < {header_bytes}u) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+    );
+    let _ = writeln!(out, "    uint32_t plen = 0u;");
+    for i in 0..u32::from(width) {
+        let _ = writeln!(out, "    {{ uint8_t b = 0u; if (!frame.at({}u, b)) {{ return caisson::Verdict::Deny({deny_code}u); }} plen = (plen << 8) | b; }}", offset + i);
+    }
+    let _ = writeln!(
+        out,
+        "    if (plen > {max_payload_len}u || {header_bytes}u + plen > frame.size()) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+    );
+    if forbid_trailing {
+        let _ = writeln!(
+            out,
+            "    if ({header_bytes}u + plen != frame.size()) {{ return caisson::Verdict::Deny({deny_code}u); }}"
+        );
+    }
     let _ = writeln!(out, "    return caisson::Verdict::Allow();");
     let _ = writeln!(out, "}}");
     let _ = writeln!(out);

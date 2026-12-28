@@ -54,7 +54,7 @@
   </g>
     <text x="72" y="33.5" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="12.5" font-weight="700" letter-spacing="1.6" fill="#F0F6FC">SPLIT-PLANE DUAL-LINEAGE ARCHITECTURE</text>
     <line x1="414" y1="21" x2="414" y2="37" stroke="#31455C" stroke-width="1"/>
-    <text x="428" y="33.5" font-family="'Inter','SF Pro Display',-apple-system,BlinkMacSystemFont,'Segoe UI','Nimbus Sans','Helvetica Neue','Liberation Sans','Noto Sans',sans-serif" font-size="12.5" font-weight="500" fill="#9FB1C5">Out-of-Band LangSec Foundry · v0.1.1</text>
+    <text x="428" y="33.5" font-family="'Inter','SF Pro Display',-apple-system,BlinkMacSystemFont,'Segoe UI','Nimbus Sans','Helvetica Neue','Liberation Sans','Noto Sans',sans-serif" font-size="12.5" font-weight="500" fill="#9FB1C5">Out-of-Band LangSec Foundry · v0.2.0</text>
 
     <circle cx="798" cy="29" r="3.6" fill="#10B981"/>
     <text x="1174" y="33.5" text-anchor="end" font-family="'JetBrains Mono','Noto Sans Mono','SFMono-Regular','Menlo','Consolas','Liberation Mono','DejaVu Sans Mono',monospace" font-size="10.8" font-weight="700" letter-spacing="0.8" fill="#10B981">0 RUNTIME LLMs · #![forbid(unsafe_code)] · no_std QUORUM</text>

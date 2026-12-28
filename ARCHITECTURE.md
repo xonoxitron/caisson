@@ -58,10 +58,10 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-    CLI["caisson-cli (bin: caisson - 11 subcommands)"]
-    DSL["caisson-dsl (LangSec parser, safe-dialect gate, IR, C++23, dual Wasm MVP)"]
-    JAIL["caisson-jail (Plane-A pin, staging, unshare/prlimit sandbox, mock/live)"]
-    VFY["caisson-verify (wasmparser gate, wasmi fuel runtime, dual-lineage, PoV, vacuity, cohort, linearity)"]
+    CLI["caisson-cli (bin: caisson - 13 subcommands + stdio MCP server)"]
+    DSL["caisson-dsl (LangSec .csn + recursive-descent .caisson.cpp, safe-dialect gate, IR + ir_eval, C++23, 16B SWAR Wasm MVP)"]
+    JAIL["caisson-jail (Plane-A pin, staging, unshare/prlimit sandbox, fail-closed live/clang)"]
+    VFY["caisson-verify (wasmparser gate, wasmi fuel runtime, IR-vs-Wasm dual-lineage, 8-protocol PoV, vacuity, cohort, linearity)"]
     SIGN["caisson-sign (0600 keys, FROST IntentSeal/v1 quorum, .bee/C7 packager, DSSE)"]
     PROTO["caisson-protocol (wire schemas, --facts certifier, .bee tar, SBM, ProofLock, SARIF, CycloneDX)"]
     ISV["intentseal-verify (no_std + alloc, RFC 8785 JCS, FROST/Ed25519 verify_strict)"]
@@ -181,14 +181,14 @@ flowchart TB
     end
 
     subgraph BUILD["Pre-Deploy & Out-of-Band Defense Synthesis (0% Runtime Tax, 0 Runtime LLMs)"]
-        IF["🔥 IRONFORGE (v0.4.0, Apache-2.0) - TR39/MCP context.lock, Datalog SBM/v1 & ProofLock Foundry"]
-        CS["🏗️ CAISSON (v0.1.1, Apache-2.0) - Watertight LangSec Parser & Wasm Sandbox Foundry (.bee & C7 WASI)"]
+        IF["🔥 IRONFORGE (v0.5.0, Apache-2.0) - TR39/MCP context.lock, Datalog SBM/v1 & ProofLock Foundry"]
+        CS["🏗️ CAISSON (v0.2.0, Apache-2.0) - Watertight LangSec Parser & Wasm Sandbox Foundry (.bee & C7 WASI)"]
     end
 
     subgraph RUNTIME["Deterministic Runtime Defense & Hardening Planes (0 Runtime LLMs, 0 Ring-0 Kmods)"]
-        CL["🔐 CAPLOCK (v0.4.0, Apache-2.0) - Cross-OS L7 Biscuit Proxy, FIDES Taint & Keyless LLM/MCP Broker"]
-        BH["⚓ BULKHEAD (v0.4.0, Apache-2.0) - Linux eBPF CO-RE Flight Recorder, Dinic Min-Cut & RAM-KEV"]
-        SW["🧱 SHEARWALL (v0.1.0, Apache-2.0) - Silicon-to-Supercluster Dynamic Hardening, Probe & 55-Reg Oracle"]
+        CL["🔐 CAPLOCK (v0.5.0, Apache-2.0) - Cross-OS L7 Biscuit Proxy, FIDES Taint & Keyless LLM/MCP Broker"]
+        BH["⚓ BULKHEAD (v0.5.0, Apache-2.0) - Linux eBPF CO-RE Flight Recorder, Dinic Min-Cut & RAM-KEV"]
+        SW["🧱 SHEARWALL (v0.2.0, Apache-2.0) - Silicon-to-Supercluster Dynamic Hardening, Probe & 55-Reg Oracle"]
     end
 
     OP["Out-of-Band Human Quorum (FIDO2 / RFC 9591 FROST 2-of-3 IntentSeal/v1)"]

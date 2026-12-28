@@ -11,8 +11,11 @@ mod cmd_demo;
 mod cmd_doctor;
 mod cmd_forge;
 mod cmd_init;
+mod cmd_mcp;
 mod cmd_seal;
+mod cmd_test;
 mod cmd_verify;
+mod html_report;
 mod io;
 mod templates;
 
@@ -26,6 +29,9 @@ use caisson_protocol::GuardKind;
 use caisson_verify::DEFAULT_VERIFY_SEED;
 use clap::{Parser, Subcommand, ValueEnum};
 use owo_colors::OwoColorize as _;
+
+use crate::cmd_compile::CompileLineage;
+use crate::cmd_test::ExpectedVerdict;
 
 /// Sentinel error indicating the command already printed its structured JSON or human rejection
 /// diagnostic and should exit non-zero without printing a duplicate error banner.
@@ -43,9 +49,10 @@ impl std::error::Error for SilentExitError {}
 /// CLI flag selector for Plane-A compiler jail execution mode.
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum JailModeArg {
-    /// Execute live SHA-256-pinned `ftlc-caisson` inside Linux unprivileged namespaces.
+    /// Execute live SHA-256-pinned `ftlc-caisson` inside Linux unprivileged namespaces (fail-closed).
     Live,
-    /// Deterministic cross-OS mock/native sandbox mode (Linux & macOS).
+    /// Deterministic cross-OS native/mock sandbox mode (Linux & macOS).
+    #[value(alias = "native")]
     Mock,
 }
 
@@ -54,6 +61,27 @@ impl From<JailModeArg> for JailMode {
         match value {
             JailModeArg::Live => Self::Live,
             JailModeArg::Mock => Self::Mock,
+        }
+    }
+}
+
+/// CLI flag selector for `caisson compile --lineage`.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum LineageArg {
+    /// Pure-Rust Wasm MVP compiler + independent IR abstract interpreter.
+    Native,
+    /// External SHA-256-pinned `ftlc-caisson` inside Linux unprivileged namespaces (fail-closed).
+    Ftlc,
+    /// External `clang++ --target=wasm32` independent C++23 lineage (fail-closed if absent).
+    Clang,
+}
+
+impl From<LineageArg> for CompileLineage {
+    fn from(value: LineageArg) -> Self {
+        match value {
+            LineageArg::Native => Self::Native,
+            LineageArg::Ftlc => Self::Ftlc,
+            LineageArg::Clang => Self::Clang,
         }
     }
 }
@@ -76,6 +104,24 @@ impl From<WasmKindArg> for GuardKind {
     }
 }
 
+/// CLI flag selector for `caisson test --expect`.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum ExpectVerdictArg {
+    /// Require the payload to be allowed (`status == 0`).
+    Allow,
+    /// Require the payload to be denied (`status != 0`).
+    Deny,
+}
+
+impl From<ExpectVerdictArg> for ExpectedVerdict {
+    fn from(value: ExpectVerdictArg) -> Self {
+        match value {
+            ExpectVerdictArg::Allow => Self::Allow,
+            ExpectVerdictArg::Deny => Self::Deny,
+        }
+    }
+}
+
 /// CAISSON -- Compiler-Verified LangSec Boundary-Guard (.bee) & Zero-Syscall C7 Declassifier Foundry.
 #[derive(Debug, Parser)]
 #[command(
@@ -94,11 +140,14 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
-    /// Initialize a starter CAISSON guard + C7 declassifier workspace template.
+    /// Initialize a starter CAISSON guard + C7 declassifier workspace or built-in protocol shield template.
     Init {
         /// Target directory to initialize.
         #[arg(default_value = ".")]
         dir: PathBuf,
+        /// Optional built-in protocol shield template (`http1-guard`, `jsonrpc-mcp`, `mcu-httpd`, `mqtt`, `dns`, `tls-sni`, `modbus`, `c7-declassifier`).
+        #[arg(long, alias = "preset")]
+        template: Option<String>,
         /// Overwrite existing regular template files (leaf symlinks remain strictly forbidden).
         #[arg(long)]
         force: bool,
@@ -110,14 +159,17 @@ enum Commands {
         /// Output directory for `.wasm`, `.cpp`, `facts.json`, `guard.sbm.json`, and `check.sarif`.
         #[arg(long, default_value = "caisson-out")]
         out_dir: PathBuf,
-        /// Plane-A sandbox mode (`mock` or `live`).
+        /// Plane-A sandbox mode (`mock`/`native` or `live`).
         #[arg(long, value_enum, default_value_t = JailModeArg::Mock)]
         jail_mode: JailModeArg,
+        /// Compiler lineage (`native`, `ftlc`, or `clang`). External lineages fail closed when absent.
+        #[arg(long, value_enum, default_value_t = LineageArg::Native)]
+        lineage: LineageArg,
         /// Optional path to `plugins/ftlc.pin.toml` manifest.
         #[arg(long)]
         pin: Option<PathBuf>,
     },
-    /// Run Plane-B static bytecode gate, 0-bit dual-lineage, 8/8 vacuity, PoV, 10k benign & linearity checks.
+    /// Run Plane-B static bytecode gate, IR-vs-Wasm 0-bit parity, 8/8 vacuity, PoV, 10k benign & linearity checks.
     Verify {
         /// Path to `.csn`/`.caisson.cpp` spec or compiled `.wasm` artifact.
         target: PathBuf,
@@ -133,12 +185,29 @@ enum Commands {
         /// Optional output path for OASIS SARIF 2.1.0 report.
         #[arg(long)]
         sarif: Option<PathBuf>,
+        /// Optional output path for standalone zero-JS Dark/Light HTML+SVG verification report.
+        #[arg(long, alias = "html-out")]
+        html: Option<PathBuf>,
         /// Optional deterministic ChaCha20 RNG seed.
         #[arg(long, default_value_t = DEFAULT_VERIFY_SEED)]
         seed: u64,
         /// Optional guard kind override when verifying a standalone `.wasm` binary.
         #[arg(long, value_enum)]
         kind: Option<WasmKindArg>,
+    },
+    /// Evaluate a single live payload across both Direct IR Abstract Interpreter and `wasmi` Wasm MVP.
+    Test {
+        /// Path to `.csn` or `.caisson.cpp` specification file.
+        spec: PathBuf,
+        /// Path to raw payload bytes file (or `-` to read stdin).
+        #[arg(long)]
+        payload: Option<PathBuf>,
+        /// Hex-encoded payload bytes (alternative to `--payload`).
+        #[arg(long)]
+        payload_hex: Option<String>,
+        /// Optional expected verdict (`allow` or `deny`); exits non-zero on mismatch.
+        #[arg(long, value_enum)]
+        expect: Option<ExpectVerdictArg>,
     },
     /// Forge a signed BULKHEAD RT-7 EnvoyWasm `.bee` shield capsule + proof.lock + CycloneDX 1.6.
     ForgeBee {
@@ -183,6 +252,15 @@ enum Commands {
         /// Git commit SHA recorded in `ProofLockV1`.
         #[arg(long, default_value = "workspace-local")]
         commit_sha: String,
+        /// Optional explicit CVE identifier override (`CVE-YYYY-NNNN+`) when the `.csn` omits `cve_id`.
+        #[arg(long)]
+        cve_id: Option<String>,
+        /// Optional explicit disclosure date (`YYYY-MM-DD`) override when the `.csn` omits `disclosure_date`.
+        #[arg(long)]
+        disclosure_date: Option<String>,
+        /// Optional explicit target PURL override (`pkg:...`) when the `.csn` omits `target_purl`.
+        #[arg(long)]
+        target_purl: Option<String>,
         /// Optional Unix timestamp override (seconds).
         #[arg(long)]
         now: Option<u64>,
@@ -261,6 +339,12 @@ enum Commands {
         /// Optional Unix timestamp override for expiry check.
         #[arg(long)]
         now: Option<u64>,
+    },
+    /// Start native zero-dependency stdio JSON-RPC 2.0 MCP server (7 tools + `caisson://` resources).
+    Mcp {
+        /// Workspace root directory confining all MCP file reads and writes (defaults to cwd).
+        #[arg(long)]
+        workspace_root: Option<PathBuf>,
     },
     /// Probe pinned ftlc-caisson, clang, Linux namespace jail, and pure-Rust Wasm readiness.
     Doctor {
@@ -359,19 +443,32 @@ enum SealCommands {
 fn dispatch(cli: Cli) -> Result<()> {
     let json = cli.json;
     match cli.command {
-        Commands::Init { dir, force } => cmd_init::run(&dir, force, json),
+        Commands::Init {
+            dir,
+            template,
+            force,
+        } => cmd_init::run(&dir, template.as_deref(), force, json),
         Commands::Compile {
             spec,
             out_dir,
             jail_mode,
+            lineage,
             pin,
-        } => cmd_compile::run(&spec, &out_dir, jail_mode.into(), pin.as_deref(), json),
+        } => cmd_compile::run(
+            &spec,
+            &out_dir,
+            jail_mode.into(),
+            lineage.into(),
+            pin.as_deref(),
+            json,
+        ),
         Commands::Verify {
             target,
             mutants,
             cohort,
             boresight_seed,
             sarif,
+            html,
             seed,
             kind,
         } => cmd_verify::run(
@@ -381,9 +478,22 @@ fn dispatch(cli: Cli) -> Result<()> {
                 cohort,
                 boresight_seed: boresight_seed.as_deref(),
                 sarif_out: sarif.as_deref(),
+                html_out: html.as_deref(),
                 seed,
                 explicit_kind: kind.map(Into::into),
             },
+            json,
+        ),
+        Commands::Test {
+            spec,
+            payload,
+            payload_hex,
+            expect,
+        } => cmd_test::run(
+            &spec,
+            payload.as_deref(),
+            payload_hex.as_deref(),
+            expect.map(Into::into),
             json,
         ),
         Commands::ForgeBee {
@@ -401,6 +511,9 @@ fn dispatch(cli: Cli) -> Result<()> {
             boresight_seed,
             publisher_id,
             commit_sha,
+            cve_id,
+            disclosure_date,
+            target_purl,
             now,
         } => cmd_forge::run_forge_bee(
             cmd_forge::ForgeBeeArgs {
@@ -418,6 +531,9 @@ fn dispatch(cli: Cli) -> Result<()> {
                 boresight_seed,
                 publisher_id,
                 commit_sha,
+                cve_id_override: cve_id,
+                disclosure_date_override: disclosure_date,
+                target_purl_override: target_purl,
                 now,
             },
             json,
@@ -471,6 +587,7 @@ fn dispatch(cli: Cli) -> Result<()> {
             pubkey,
             now,
         } => cmd_forge::run_verify_declassifier(&manifest, &wasm, &pubkey, now, json),
+        Commands::Mcp { workspace_root } => cmd_mcp::run(workspace_root.as_deref()),
         Commands::Doctor { pin } => cmd_doctor::run(pin.as_deref(), json),
         Commands::Demo => cmd_demo::run(json),
         Commands::Bench { iterations } => cmd_bench::run(iterations, json),

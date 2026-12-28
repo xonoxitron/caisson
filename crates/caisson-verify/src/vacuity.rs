@@ -248,7 +248,12 @@ pub fn audit_magic_literals(
             WireRuleSpec::MaxLength { .. }
             | WireRuleSpec::ForbidTrailingBytes { .. }
             | WireRuleSpec::RejectHttpSmuggling { .. }
-            | WireRuleSpec::TlsClientHelloMaxExtLen { .. } => {}
+            | WireRuleSpec::TlsClientHelloMaxExtLen { .. }
+            | WireRuleSpec::JsonFrame { .. }
+            | WireRuleSpec::MqttPacketFrame { .. }
+            | WireRuleSpec::DnsPacketFrame { .. }
+            | WireRuleSpec::ModbusTcpFrame { .. }
+            | WireRuleSpec::LengthPrefixedFrame { .. } => {}
         }
     }
 
@@ -426,6 +431,83 @@ fn eval_reference_with_fault(
                     }
                 }
             }
+            WireRuleSpec::JsonFrame {
+                max_depth,
+                reject_duplicate_keys,
+                ..
+            } => {
+                if !eval_json_frame_vacuity_ref(
+                    input,
+                    *max_depth,
+                    *reject_duplicate_keys,
+                    drop_header,
+                    relax_boundary,
+                    allow_trailing,
+                    weaken_content,
+                ) {
+                    return false;
+                }
+            }
+            WireRuleSpec::MqttPacketFrame {
+                max_remaining_len, ..
+            } => {
+                if !eval_mqtt_vacuity_ref(
+                    input,
+                    *max_remaining_len,
+                    drop_len,
+                    drop_header,
+                    relax_boundary,
+                    allow_trailing,
+                    weaken_content,
+                ) {
+                    return false;
+                }
+            }
+            WireRuleSpec::DnsPacketFrame { max_questions, .. } => {
+                if !eval_dns_vacuity_ref(
+                    input,
+                    *max_questions,
+                    drop_header,
+                    relax_boundary,
+                    allow_trailing,
+                    weaken_content,
+                ) {
+                    return false;
+                }
+            }
+            WireRuleSpec::ModbusTcpFrame { max_pdu_len, .. } => {
+                if !eval_modbus_vacuity_ref(
+                    input,
+                    *max_pdu_len,
+                    drop_len,
+                    drop_header,
+                    relax_boundary,
+                    allow_trailing,
+                    weaken_content,
+                ) {
+                    return false;
+                }
+            }
+            WireRuleSpec::LengthPrefixedFrame {
+                offset,
+                width,
+                header_bytes,
+                max_payload_len,
+                ..
+            } => {
+                if !eval_lenpref_vacuity_ref(
+                    input,
+                    *offset,
+                    *width,
+                    *header_bytes,
+                    *max_payload_len,
+                    drop_header,
+                    relax_boundary,
+                    allow_trailing,
+                ) {
+                    return false;
+                }
+            }
         }
     }
 
@@ -589,6 +671,292 @@ fn eval_http_smuggling_ref(
         return false;
     }
     weaken_content || !has_mixed_case_te || cl_count == 0
+}
+
+fn eval_json_frame_vacuity_ref(
+    input: &[u8],
+    max_depth: u8,
+    reject_duplicate_keys: bool,
+    drop_header: bool,
+    relax_boundary: bool,
+    allow_trailing: bool,
+    weaken_content: bool,
+) -> bool {
+    let _ = weaken_content;
+    if !allow_trailing && input.iter().any(|&b| b == 0 || b == 0x7F) {
+        return false;
+    }
+    let Ok(text) = std::str::from_utf8(input) else {
+        return false;
+    };
+    let trimmed = text.trim();
+    if !drop_header && (!trimmed.starts_with('{') && !trimmed.starts_with('[')) {
+        return false;
+    }
+    let eff_depth = if relax_boundary {
+        64usize
+    } else {
+        usize::from(max_depth)
+    };
+    // Check nesting depth
+    let mut depth = 0usize;
+    let mut in_str = false;
+    let mut esc = false;
+    for b in trimmed.bytes() {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if b == b'\\' {
+                esc = true;
+            } else if b == b'"' {
+                in_str = false;
+            }
+        } else {
+            match b {
+                b'"' => in_str = true,
+                b'{' | b'[' => {
+                    depth += 1;
+                    if depth > eff_depth {
+                        return false;
+                    }
+                }
+                b'}' | b']' => {
+                    if depth == 0 {
+                        return false;
+                    }
+                    depth -= 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    if in_str || depth != 0 {
+        return false;
+    }
+    if !drop_header && reject_duplicate_keys && has_duplicate_top_level_key(trimmed) {
+        return false;
+    }
+    let mut de = serde_json::Deserializer::from_str(trimmed);
+    if serde::Deserialize::deserialize(&mut de)
+        .map(|_: serde_json::Value| ())
+        .is_err()
+    {
+        return false;
+    }
+    if !allow_trailing && de.end().is_err() {
+        return false;
+    }
+    true
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_mqtt_vacuity_ref(
+    input: &[u8],
+    max_remaining_len: u32,
+    drop_len: bool,
+    drop_header: bool,
+    relax_boundary: bool,
+    allow_trailing: bool,
+    weaken_content: bool,
+) -> bool {
+    if input.len() < 2 {
+        return false;
+    }
+    let pkt_type = input[0] >> 4;
+    let flags = input[0] & 0x0F;
+    if !drop_header && !(1..=14).contains(&pkt_type) {
+        return false;
+    }
+    if !weaken_content {
+        let ok_flags = match pkt_type {
+            3 => (flags & 0x06) != 0x06,
+            6 | 8 | 10 => flags == 0x02,
+            _ => flags == 0x00,
+        };
+        if !ok_flags {
+            return false;
+        }
+    }
+    let mut mult = 1u32;
+    let mut rem = 0u32;
+    let mut pos = 1usize;
+    let mut done = false;
+    for idx in 0..4usize {
+        if pos >= input.len() {
+            return false;
+        }
+        let b = input[pos];
+        pos += 1;
+        if !drop_header && idx > 0 && b == 0 {
+            return false;
+        }
+        rem = rem.saturating_add(u32::from(b & 0x7F).saturating_mul(mult));
+        if (b & 0x80) == 0 {
+            done = true;
+            break;
+        }
+        mult = mult.saturating_mul(128);
+    }
+    if !done {
+        return relax_boundary;
+    }
+    if !drop_len && !relax_boundary && rem > max_remaining_len {
+        return false;
+    }
+    let expected = pos.saturating_add(rem as usize);
+    if input.len() < expected {
+        return false;
+    }
+    allow_trailing || input.len() == expected
+}
+
+fn eval_dns_vacuity_ref(
+    input: &[u8],
+    max_questions: u16,
+    drop_header: bool,
+    relax_boundary: bool,
+    allow_trailing: bool,
+    weaken_content: bool,
+) -> bool {
+    if input.len() < 12 {
+        return drop_header;
+    }
+    let qdcount = u16::from_be_bytes([input[4], input[5]]);
+    let ancount = u16::from_be_bytes([input[6], input[7]]);
+    let nscount = u16::from_be_bytes([input[8], input[9]]);
+    let arcount = u16::from_be_bytes([input[10], input[11]]);
+    if !drop_header && qdcount == 0 {
+        return false;
+    }
+    if !relax_boundary && qdcount > max_questions {
+        return false;
+    }
+    let total_rrs = u32::from(ancount) + u32::from(nscount) + u32::from(arcount);
+    let mut pos = 12usize;
+    for _ in 0..qdcount {
+        let Some(next) = skip_dns_name_vacuity(input, pos, weaken_content) else {
+            return false;
+        };
+        if next + 4 > input.len() {
+            return false;
+        }
+        pos = next + 4;
+    }
+    for _ in 0..total_rrs {
+        let Some(next) = skip_dns_name_vacuity(input, pos, weaken_content) else {
+            return false;
+        };
+        if next + 10 > input.len() {
+            return false;
+        }
+        let rdlen = usize::from(u16::from_be_bytes([input[next + 8], input[next + 9]]));
+        if next + 10 + rdlen > input.len() {
+            return false;
+        }
+        pos = next + 10 + rdlen;
+    }
+    allow_trailing || pos == input.len()
+}
+
+fn skip_dns_name_vacuity(input: &[u8], start: usize, weaken_content: bool) -> Option<usize> {
+    let mut pos = start;
+    let mut labels = 0usize;
+    loop {
+        if pos >= input.len() || labels > 128 {
+            return None;
+        }
+        let lb = input[pos];
+        if lb == 0 {
+            return Some(pos + 1);
+        }
+        let top2 = lb & 0xC0;
+        if top2 == 0xC0 {
+            if pos + 1 >= input.len() {
+                return None;
+            }
+            let ptr = (usize::from(lb & 0x3F) << 8) | usize::from(input[pos + 1]);
+            if !weaken_content && (ptr < 12 || ptr >= pos) {
+                return None;
+            }
+            return Some(pos + 2);
+        }
+        if !weaken_content && top2 != 0 {
+            return None;
+        }
+        let l = usize::from(lb & 0x3F);
+        if pos + 1 + l > input.len() {
+            return None;
+        }
+        pos += 1 + l;
+        labels += 1;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_modbus_vacuity_ref(
+    input: &[u8],
+    max_pdu_len: u16,
+    drop_len: bool,
+    drop_header: bool,
+    relax_boundary: bool,
+    allow_trailing: bool,
+    weaken_content: bool,
+) -> bool {
+    if input.len() < 8 {
+        return drop_header;
+    }
+    let proto_id = u16::from_be_bytes([input[2], input[3]]);
+    if !drop_header && proto_id != 0 {
+        return false;
+    }
+    let mbap_len = u16::from_be_bytes([input[4], input[5]]);
+    let max_allowed = if relax_boundary {
+        u16::MAX
+    } else {
+        max_pdu_len.saturating_add(1)
+    };
+    if !drop_len && !relax_boundary && (mbap_len < 2 || mbap_len > max_allowed) {
+        return false;
+    }
+    if !weaken_content && (input[7] & 0x7F) == 0 {
+        return false;
+    }
+    let expected = 6usize + usize::from(mbap_len);
+    if input.len() < expected {
+        return false;
+    }
+    allow_trailing || input.len() == expected
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_lenpref_vacuity_ref(
+    input: &[u8],
+    offset: u32,
+    width: u8,
+    header_bytes: u32,
+    max_payload_len: u32,
+    drop_header: bool,
+    relax_boundary: bool,
+    allow_trailing: bool,
+) -> bool {
+    let hdr = header_bytes as usize;
+    let off = offset as usize;
+    if input.len() < hdr || off + usize::from(width) > input.len() {
+        return drop_header;
+    }
+    let pay: u32 = match width {
+        1 => u32::from(input[off]),
+        2 => u32::from(u16::from_be_bytes([input[off], input[off + 1]])),
+        _ => u32::from_be_bytes([input[off], input[off + 1], input[off + 2], input[off + 3]]),
+    };
+    if !relax_boundary && pay > max_payload_len {
+        return false;
+    }
+    let expected = hdr + pay as usize;
+    if input.len() < expected {
+        return false;
+    }
+    allow_trailing || input.len() == expected
 }
 
 fn eval_c7_ref(
@@ -757,25 +1125,34 @@ fn has_duplicate_top_level_key(text: &str) -> bool {
     let bytes = text.as_bytes();
     let mut i = 0usize;
     let mut depth = 0usize;
+    let mut seen_open = false;
     let mut seen = std::collections::BTreeSet::<String>::new();
 
     while i < bytes.len() {
         match bytes[i] {
             b'{' => {
                 depth += 1;
+                seen_open = true;
                 i += 1;
             }
             b'}' => {
                 depth = depth.saturating_sub(1);
                 i += 1;
+                if seen_open && depth == 0 {
+                    break;
+                }
             }
             b'[' => {
                 depth += 1;
+                seen_open = true;
                 i += 1;
             }
             b']' => {
                 depth = depth.saturating_sub(1);
                 i += 1;
+                if seen_open && depth == 0 {
+                    break;
+                }
             }
             b'"' => {
                 let start = i + 1;

@@ -1,4 +1,4 @@
-# NEGATIVE SECURITY FIXTURE — MUST BE REJECTED BY CAISSON SAFE-DIALECT & JAIL GATES!
+# NEGATIVE SECURITY FIXTURE -- MUST BE REJECTED BY CAISSON SAFE-DIALECT & JAIL GATES!
 # Deliberately embeds forbidden path traversal, OS header, heap allocation, union punning,
 # raw cast, inline assembly, unchecked function pointer, and a decoy magic literal.
 

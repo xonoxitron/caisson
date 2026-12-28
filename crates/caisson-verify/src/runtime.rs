@@ -842,7 +842,7 @@ pub fn is_valid_ascii_id(s: &str, max_len: usize) -> bool {
 /// - Strict RFC 8259 JSON with zero trailing bytes, zero duplicate keys, and bounded nesting depth
 /// - Top-level JSON object containing **EXACTLY** the declared fields in `schema.fields`
 /// - Every value reconstructed cleanly from pinned schema constants or validated primitive domains
-///   (`enum`, `u64_range`, `bool`, `ascii_id`) — zero raw slices forwarded
+///   (`enum`, `u64_range`, `bool`, `ascii_id`) -- zero raw slices forwarded
 /// - Deterministic RFC 8785 JCS serialization via `caisson_protocol::canonicalize_jcs`.
 pub fn validate_and_reemit_jcs(
     raw_bytes: &[u8],
@@ -906,7 +906,7 @@ pub fn validate_and_reemit_jcs(
                         "field `{field_name}` value `{s}` not in allowed enum domain"
                     ));
                 };
-                // Re-emit from pinned schema constant — zero raw untrusted bytes forwarded.
+                // Re-emit from pinned schema constant -- zero raw untrusted bytes forwarded.
                 serde_json::Value::String(pinned.clone())
             }
             "u64_range" => {

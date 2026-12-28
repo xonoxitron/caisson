@@ -24,14 +24,14 @@ use caisson_protocol::{
 };
 use caisson_verify::{
     audit_magic_literals, audit_wasm_bytecode, build_valid_c7_json, build_valid_tls_clienthello,
-    check_adversarial_linearity, check_dual_lineage_equivalence, eval_bee_guard,
-    eval_c7_declassifier, generate_benign_cohort, generate_pov_corpus, is_valid_ascii_id,
-    replay_benign_cohort, run_vacuity_killer, validate_and_reemit_jcs, verify_candidate,
-    verify_wasm_bytecode, CorpusKind, DualLineageCase, PovDomain, VerificationCandidate,
-    VerifyConfig, VerifyError, BEE_GUARD_EXPORT, C7_ABI_VERSION_EXPORT, C7_TRANSDUCE_EXPORT,
-    LINEARITY_PROBE_SIZES, RULE_VERIFY_BENIGN_DIVERGENCE, RULE_VERIFY_DUAL_LINEAGE,
-    RULE_VERIFY_LINEARITY, RULE_WASM_MEMORY_GROW, RULE_WASM_NON_MVP, RULE_WASM_RESOURCE_CEILING,
-    RULE_WASM_STATEFUL_ENTRY, RULE_WASM_UNAUTHORIZED_IMPORT,
+    check_adversarial_linearity, check_dual_lineage_equivalence, check_ir_vs_wasm_equivalence,
+    eval_bee_guard, eval_c7_declassifier, generate_benign_cohort, generate_pov_corpus,
+    is_valid_ascii_id, replay_benign_cohort, run_vacuity_killer, validate_and_reemit_jcs,
+    verify_candidate, verify_wasm_bytecode, CorpusKind, DualLineageCase, PovDomain,
+    VerificationCandidate, VerifyConfig, VerifyError, BEE_GUARD_EXPORT, C7_ABI_VERSION_EXPORT,
+    C7_TRANSDUCE_EXPORT, DEFAULT_VERIFY_SEED, LINEARITY_PROBE_SIZES, RULE_VERIFY_BENIGN_DIVERGENCE,
+    RULE_VERIFY_DUAL_LINEAGE, RULE_VERIFY_LINEARITY, RULE_WASM_MEMORY_GROW, RULE_WASM_NON_MVP,
+    RULE_WASM_RESOURCE_CEILING, RULE_WASM_STATEFUL_ENTRY, RULE_WASM_UNAUTHORIZED_IMPORT,
 };
 use proptest::prelude::*;
 use wasm_encoder::{
@@ -79,7 +79,7 @@ fn build_real_tls_guard_wasm(max_ext_len: i32, alt_lowering: bool) -> Vec<u8> {
     funcs.function(1);
     module.section(&funcs);
 
-    // 2 pages initial (128 KiB), max 16 pages (1 MiB) — zero memory.grow
+    // 2 pages initial (128 KiB), max 16 pages (1 MiB) -- zero memory.grow
     let mut mems = MemorySection::new();
     mems.memory(MemoryType {
         minimum: 2,
@@ -1933,7 +1933,7 @@ fn vacuity_killer_achieves_8_of_8_on_tls_http_and_c7_corpora() {
 fn vacuity_killer_fails_on_weak_incomplete_pov_corpus() {
     let tls_spec = tls_guard_spec();
     let tls_wasm = build_real_tls_guard_wasm(4096, false);
-    // Weak PoV corpus with ONLY bad-prefix cases — cannot kill DropLengthCeiling or RelaxBoundaryLimitOffByOne!
+    // Weak PoV corpus with ONLY bad-prefix cases -- cannot kill DropLengthCeiling or RelaxBoundaryLimitOffByOne!
     let weak_pov = vec![caisson_verify::PovMutant {
         id: "weak-1".to_owned(),
         mutation_kind: "bad_prefix".to_owned(),
@@ -2363,4 +2363,67 @@ proptest! {
         let ctrl = format!("{prefix}\x07{suffix}");
         prop_assert!(!is_valid_ascii_id(&ctrl, 64));
     }
+}
+
+#[test]
+fn v02_ir_vs_wasm_differential_oracle_catches_shared_wasm_bug() {
+    let spec = tls_guard_spec();
+    let compiled = caisson_dsl::compile_spec(&spec, "tls_guard.csn").expect("compile tls spec");
+    let cases = vec![
+        DualLineageCase {
+            case_id: "tls-valid".to_owned(),
+            corpus: CorpusKind::Benign,
+            input: build_valid_tls_clienthello(128, DEFAULT_VERIFY_SEED),
+        },
+        DualLineageCase {
+            case_id: "tls-oversized-ext".to_owned(),
+            corpus: CorpusKind::Pov,
+            input: build_valid_tls_clienthello(8192, DEFAULT_VERIFY_SEED),
+        },
+    ];
+
+    // Real compiled Wasm MVP matches independent Direct IR Abstract Interpreter with 0 divergences.
+    let ok_rep = check_ir_vs_wasm_equivalence(
+        &spec,
+        &compiled.primary_wasm,
+        &compiled.secondary_wasm,
+        &cases,
+    )
+    .expect("IR vs Wasm oracle runs");
+    assert!(ok_rep.zero_bit_divergence);
+    assert!(ok_rep.divergences.is_empty());
+
+    // Now feed TWO structurally distinct Wasm modules that BOTH share the same bug
+    // (permitting ext_len = 8192 when the spec caps at 4096):
+    // pure Wasm-vs-Wasm rubber-stamps it (0 divergences), while IR-vs-Wasm MUST catch it!
+    let buggy_p = build_real_tls_guard_wasm(16_384, false);
+    let buggy_s = build_real_tls_guard_wasm(16_384, true);
+    let rubber_stamped = check_dual_lineage_equivalence(
+        &buggy_p,
+        &buggy_s,
+        GuardKind::BeeShieldEnvoyWasm,
+        &spec.bounds,
+        None,
+        &cases,
+    )
+    .expect("wasm-vs-wasm runs");
+    assert!(
+        rubber_stamped.zero_bit_divergence,
+        "sanity check: Wasm-vs-Wasm agrees on shared bug"
+    );
+
+    let caught = check_ir_vs_wasm_equivalence(&spec, &buggy_p, &buggy_s, &cases)
+        .expect("IR vs Wasm oracle evaluates buggy pair");
+    assert!(
+        !caught.zero_bit_divergence,
+        "IR-vs-Wasm oracle MUST detect shared Wasm bug (zero rubber-stamping)"
+    );
+    assert!(
+        caught
+            .divergences
+            .iter()
+            .any(|d| d.case_id == "tls-oversized-ext"),
+        "expected divergence on tls-oversized-ext, got {:?}",
+        caught.divergences
+    );
 }

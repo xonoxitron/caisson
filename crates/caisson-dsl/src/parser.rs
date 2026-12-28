@@ -1,5 +1,7 @@
 //! LangSec specification parser for both `.csn` declarative guard/declassifier files and
 //! `.caisson.cpp` annotated C++23 boundary guards into canonical [`CaissonGuardSpecV1`].
+//!
+//! Tracks exact 1-indexed `(line, col)` locations across every token and parse diagnostic.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,6 +11,7 @@ use caisson_protocol::{
     CAISSON_GUARD_SPEC_SCHEMA_V1, MAX_REQUEST_FUEL, MAX_STACK_FRAME_BYTES, MAX_WASM_MEMORY_PAGES,
 };
 
+use crate::cpp_parser::parse_caisson_cpp_ast;
 use crate::DslError;
 
 /// Hard maximum permitted `max_input_bytes` in a LangSec transducer spec (`64 KiB`).
@@ -17,7 +20,7 @@ const MAX_ALLOWED_INPUT_BYTES: u32 = 65_536;
 /// Hard maximum permitted `max_output_bytes` in a LangSec transducer spec (`32 KiB`).
 const MAX_ALLOWED_OUTPUT_BYTES: u32 = 32_768;
 
-/// Hard maximum permitted `max_depth` for C7 JSON declassifiers (`16`).
+/// Hard maximum permitted `max_depth` for JSON framers and C7 declassifiers (`16`).
 const MAX_ALLOWED_JSON_DEPTH: u8 = 16;
 
 /// Hard maximum permitted `ascii_id(max_len = ...)` length (`256`).
@@ -59,396 +62,10 @@ pub fn parse_csn(source: &str) -> Result<CaissonGuardSpecV1, DslError> {
     Ok(spec)
 }
 
-/// Parses an annotated `.caisson.cpp` C++23 boundary guard into [`CaissonGuardSpecV1`].
+/// Parses an annotated `.caisson.cpp` C++23 boundary guard into [`CaissonGuardSpecV1`] using
+/// the full structural recursive-descent C++23 safe-dialect parser (zero substring heuristics).
 pub fn parse_caisson_cpp(source: &str) -> Result<CaissonGuardSpecV1, DslError> {
-    let mut kind: Option<GuardKind> = None;
-    let mut attr_line = 1u32;
-    let mut attrs: BTreeMap<String, String> = BTreeMap::new();
-    let mut has_barrier = false;
-
-    for (idx, line) in source.lines().enumerate() {
-        let line_no = u32::try_from(idx + 1).unwrap_or(u32::MAX);
-        if line.contains("[[caisson::barrier]]") {
-            has_barrier = true;
-        }
-        if let Some(pos) = line.find("[[caisson::shield(") {
-            if kind.is_some() {
-                return Err(DslError::Parse {
-                    line: line_no,
-                    message: "duplicate [[caisson::shield]]/[[caisson::declassifier]] annotation"
-                        .to_owned(),
-                });
-            }
-            kind = Some(GuardKind::BeeShieldEnvoyWasm);
-            attr_line = line_no;
-            let body = extract_attr_args(&line[pos + "[[caisson::shield(".len()..], line_no)?;
-            attrs = parse_cpp_attr_kv(&body, line_no)?;
-        } else if let Some(pos) = line.find("[[caisson::declassifier(") {
-            if kind.is_some() {
-                return Err(DslError::Parse {
-                    line: line_no,
-                    message: "duplicate [[caisson::shield]]/[[caisson::declassifier]] annotation"
-                        .to_owned(),
-                });
-            }
-            kind = Some(GuardKind::CaplockC7Declassifier);
-            attr_line = line_no;
-            let body = extract_attr_args(&line[pos + "[[caisson::declassifier(".len()..], line_no)?;
-            attrs = parse_cpp_attr_kv(&body, line_no)?;
-        }
-    }
-
-    let kind = kind.ok_or_else(|| DslError::Parse {
-        line: 1,
-        message: "missing [[caisson::shield(...)]] or [[caisson::declassifier(...)]] annotation"
-            .to_owned(),
-    })?;
-
-    if !has_barrier {
-        return Err(DslError::Parse {
-            line: attr_line,
-            message: "missing mandatory [[caisson::barrier]] annotation on guard function"
-                .to_owned(),
-        });
-    }
-
-    let cve_id = attrs.get("cve").or_else(|| attrs.get("cve_id")).cloned();
-    if let Some(ref cve) = cve_id {
-        if !is_valid_public_cve_id(cve) {
-            return Err(DslError::Parse {
-                line: attr_line,
-                message: format!("invalid CVE identifier `{cve}` in annotation"),
-            });
-        }
-    }
-
-    let disclosure_date = attrs.get("disclosure_date").cloned();
-    if let Some(ref d) = disclosure_date {
-        if parse_iso_date_strict(d).is_none() {
-            return Err(DslError::Parse {
-                line: attr_line,
-                message: format!("invalid ISO-8601 disclosure_date `{d}`"),
-            });
-        }
-    }
-
-    let target_purl = attrs.get("target_purl").cloned();
-    let mut target_symbols = Vec::new();
-    if let Some(sym) = attrs.get("target_symbol") {
-        if !sym.trim().is_empty() {
-            target_symbols.push(sym.clone());
-        }
-    }
-    let mut target_elf_build_ids = Vec::new();
-    if let Some(bid) = attrs.get("target_elf_build_id") {
-        if !bid.trim().is_empty() {
-            target_elf_build_ids.push(bid.clone());
-        }
-    }
-
-    let mut bounds = ResourceBounds::default();
-    if let Some(v) = attrs.get("max_input_bytes") {
-        bounds.max_input_bytes =
-            parse_bounded_u32(v, 1, MAX_ALLOWED_INPUT_BYTES, attr_line, "max_input_bytes")?;
-    }
-    if let Some(v) = attrs.get("max_output_bytes") {
-        bounds.max_output_bytes = parse_bounded_u32(
-            v,
-            1,
-            MAX_ALLOWED_OUTPUT_BYTES,
-            attr_line,
-            "max_output_bytes",
-        )?;
-    }
-    if let Some(v) = attrs.get("max_fuel") {
-        bounds.max_fuel = parse_bounded_u64(v, 1, MAX_REQUEST_FUEL, attr_line, "max_fuel")?;
-    }
-    if let Some(v) = attrs.get("max_memory_pages") {
-        bounds.max_memory_pages =
-            parse_bounded_u32(v, 1, MAX_WASM_MEMORY_PAGES, attr_line, "max_memory_pages")?;
-    }
-    if let Some(v) = attrs.get("max_stack_bytes") {
-        bounds.max_stack_bytes =
-            parse_bounded_u32(v, 1, MAX_STACK_FRAME_BYTES, attr_line, "max_stack_bytes")?;
-    }
-
-    // Extract structural rules from the annotated C++23 guard body.
-    let mut rules = Vec::new();
-    let mut deny_codes: BTreeSet<u16> = BTreeSet::new();
-    collect_cpp_deny_codes(source, &mut deny_codes);
-
-    let max_len_rule = extract_cpp_max_size(source).unwrap_or(bounds.max_input_bytes);
-    let max_len_deny = if deny_codes.contains(&400) { 400 } else { 403 };
-    rules.push(WireRuleSpec::MaxLength {
-        max_len: max_len_rule.min(bounds.max_input_bytes),
-        deny_code: max_len_deny,
-    });
-
-    // Detect TLS ClientHello cursor pattern (`content_type != 0x16` + `ext_total_len > N`).
-    if source.contains("0x16") && (source.contains("ext_total_len") || source.contains("ext_len")) {
-        rules.push(WireRuleSpec::RequirePrefix {
-            offset: 0,
-            bytes_hex: "1603".to_owned(),
-            deny_code: 400,
-        });
-        let max_ext_len = extract_cpp_ext_len(source).unwrap_or(4096);
-        let ext_deny = if deny_codes.contains(&403) { 403 } else { 400 };
-        rules.push(WireRuleSpec::TlsClientHelloMaxExtLen {
-            max_ext_len,
-            deny_code: ext_deny,
-        });
-    }
-
-    if source.contains("Transfer-Encoding") && source.contains("Content-Length") {
-        rules.push(WireRuleSpec::RejectHttpSmuggling { deny_code: 400 });
-    }
-
-    if source.contains("remaining() != 0") {
-        rules.push(WireRuleSpec::ForbidTrailingBytes { deny_code: 400 });
-    }
-
-    let slug = attrs.get("name").cloned().unwrap_or_else(|| {
-        if let Some(ref cve) = cve_id {
-            format!("{}-guard", cve.to_ascii_lowercase())
-        } else {
-            "caisson-cpp-guard".to_owned()
-        }
-    });
-    let spec_id = attrs.get("spec_id").cloned().unwrap_or_else(|| {
-        if let Some(ref cve) = cve_id {
-            format!("bee-{}-v1", cve.to_ascii_lowercase())
-        } else {
-            format!("{slug}-v1")
-        }
-    });
-    let version = attrs
-        .get("version")
-        .cloned()
-        .unwrap_or_else(|| "1.0.0".to_owned());
-    let predicate_summary = attrs.get("predicate_summary").cloned().unwrap_or_else(|| {
-        let sym = target_symbols.first().map_or("entry", String::as_str);
-        if let Some(ref cve) = cve_id {
-            format!("LangSec boundary guard for {cve} on {sym}")
-        } else {
-            format!("LangSec boundary guard `{slug}` on {sym}")
-        }
-    });
-
-    if deny_codes.is_empty() {
-        deny_codes.insert(400);
-        deny_codes.insert(403);
-    }
-
-    let spec = CaissonGuardSpecV1 {
-        schema: CAISSON_GUARD_SPEC_SCHEMA_V1.to_owned(),
-        spec_id,
-        name: slug,
-        version,
-        kind,
-        cve_id,
-        disclosure_date,
-        target_purl,
-        target_symbols,
-        target_elf_build_ids,
-        predicate_summary,
-        expected_deny_status_codes: deny_codes.into_iter().collect(),
-        bounds,
-        rules,
-        output_schema: None,
-        source_blake3: blake3_digest(source.as_bytes()),
-    };
-    spec.validate()?;
-    Ok(spec)
-}
-
-fn extract_attr_args(rest: &str, line: u32) -> Result<String, DslError> {
-    let mut in_str = false;
-    let mut escaped = false;
-    let bytes = rest.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if in_str {
-            if escaped {
-                escaped = false;
-            } else if b == b'\\' {
-                escaped = true;
-            } else if b == b'"' {
-                in_str = false;
-            }
-            i += 1;
-            continue;
-        }
-        if b == b'"' {
-            in_str = true;
-            i += 1;
-            continue;
-        }
-        if b == b')' && rest[i + 1..].starts_with("]]") {
-            return Ok(rest[..i].to_owned());
-        }
-        i += 1;
-    }
-    Err(DslError::Parse {
-        line,
-        message: "unterminated [[caisson::...(...)]] attribute".to_owned(),
-    })
-}
-
-fn parse_cpp_attr_kv(body: &str, line: u32) -> Result<BTreeMap<String, String>, DslError> {
-    let mut map = BTreeMap::new();
-    let bytes = body.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b',') {
-            i += 1;
-        }
-        if i >= bytes.len() {
-            break;
-        }
-        let k_start = i;
-        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-            i += 1;
-        }
-        let key = body[k_start..i].to_owned();
-        if key.is_empty() {
-            return Err(DslError::Parse {
-                line,
-                message: "expected attribute key in [[caisson::...]]".to_owned(),
-            });
-        }
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        if i >= bytes.len() || bytes[i] != b'=' {
-            return Err(DslError::Parse {
-                line,
-                message: format!("expected `=` after attribute key `{key}`"),
-            });
-        }
-        i += 1;
-        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
-            i += 1;
-        }
-        let val = if i < bytes.len() && bytes[i] == b'"' {
-            i += 1;
-            let mut s = String::new();
-            let mut escaped = false;
-            while i < bytes.len() {
-                let Some(ch) = body[i..].chars().next() else {
-                    break;
-                };
-                if escaped {
-                    s.push(ch);
-                    escaped = false;
-                } else if ch == '\\' {
-                    escaped = true;
-                } else if ch == '"' {
-                    break;
-                } else {
-                    s.push(ch);
-                }
-                i += ch.len_utf8();
-            }
-            if i >= bytes.len() || bytes[i] != b'"' {
-                return Err(DslError::Parse {
-                    line,
-                    message: format!("unterminated string value for attribute `{key}`"),
-                });
-            }
-            i += 1;
-            s
-        } else {
-            let v_start = i;
-            while i < bytes.len() && bytes[i] != b',' && !bytes[i].is_ascii_whitespace() {
-                i += 1;
-            }
-            body[v_start..i].to_owned()
-        };
-        if map.insert(key.clone(), val).is_some() {
-            return Err(DslError::Parse {
-                line,
-                message: format!("duplicate attribute key `{key}`"),
-            });
-        }
-    }
-    Ok(map)
-}
-
-fn collect_cpp_deny_codes(source: &str, out: &mut BTreeSet<u16>) {
-    let mut rest = source;
-    while let Some(pos) = rest.find("Deny(") {
-        let after = &rest[pos + 5..];
-        if let Some(close) = after.find(')') {
-            let digits = after[..close].trim().trim_end_matches(['u', 'U']);
-            if let Ok(code) = digits.parse::<u16>() {
-                if (100..=599).contains(&code) {
-                    out.insert(code);
-                }
-            }
-        }
-        rest = after;
-    }
-}
-
-fn extract_cpp_max_size(source: &str) -> Option<u32> {
-    let pos = source.find("frame.size() >")?;
-    let after = source[pos + "frame.size() >".len()..].trim_start();
-    let num_len = after.bytes().take_while(|b| b.is_ascii_digit()).count();
-    after[..num_len].parse::<u32>().ok()
-}
-
-fn extract_cpp_ext_len(source: &str) -> Option<u16> {
-    for needle in ["ext_total_len >", "ext_len >"] {
-        if let Some(pos) = source.find(needle) {
-            let after = source[pos + needle.len()..].trim_start();
-            let num_len = after.bytes().take_while(|b| b.is_ascii_digit()).count();
-            if let Ok(v) = after[..num_len].parse::<u16>() {
-                return Some(v);
-            }
-        }
-    }
-    None
-}
-
-fn parse_bounded_u32(
-    raw: &str,
-    min: u32,
-    max: u32,
-    line: u32,
-    field: &str,
-) -> Result<u32, DslError> {
-    let val = raw.parse::<u32>().map_err(|_| DslError::Parse {
-        line,
-        message: format!("invalid integer `{raw}` for `{field}`"),
-    })?;
-    if val < min || val > max {
-        return Err(DslError::Parse {
-            line,
-            message: format!("`{field}` value {val} out of allowed bounds {min}..={max}"),
-        });
-    }
-    Ok(val)
-}
-
-fn parse_bounded_u64(
-    raw: &str,
-    min: u64,
-    max: u64,
-    line: u32,
-    field: &str,
-) -> Result<u64, DslError> {
-    let val = raw.parse::<u64>().map_err(|_| DslError::Parse {
-        line,
-        message: format!("invalid integer `{raw}` for `{field}`"),
-    })?;
-    if val < min || val > max {
-        return Err(DslError::Parse {
-            line,
-            message: format!("`{field}` value {val} out of allowed bounds {min}..={max}"),
-        });
-    }
-    Ok(val)
+    parse_caisson_cpp_ast(source)
 }
 
 // ---------------------------------------------------------------------------
@@ -475,6 +92,7 @@ enum TokenKind {
 struct Token {
     kind: TokenKind,
     line: u32,
+    col: u32,
 }
 
 fn tokenize_csn(source: &str) -> Result<Vec<Token>, DslError> {
@@ -482,15 +100,18 @@ fn tokenize_csn(source: &str) -> Result<Vec<Token>, DslError> {
     let mut tokens = Vec::new();
     let mut i = 0usize;
     let mut line = 1u32;
+    let mut col = 1u32;
 
     while i < bytes.len() {
         let b = bytes[i];
         if b == b'\n' {
             line = line.saturating_add(1);
+            col = 1;
             i += 1;
             continue;
         }
         if b.is_ascii_whitespace() {
+            col = col.saturating_add(1);
             i += 1;
             continue;
         }
@@ -500,105 +121,146 @@ fn tokenize_csn(source: &str) -> Result<Vec<Token>, DslError> {
             if rest.starts_with("#include") || rest.starts_with("#embed") {
                 return Err(DslError::Parse {
                     line,
+                    col,
                     message: "preprocessor directive (#include/#embed) is forbidden in .csn spec"
                         .to_owned(),
                 });
             }
             while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
+                if let Some(ch) = source[i..].chars().next() {
+                    i += ch.len_utf8();
+                    col = col.saturating_add(1);
+                } else {
+                    break;
+                }
             }
             continue;
         }
         if i + 1 < bytes.len() && b == b'/' && bytes[i + 1] == b'/' {
             while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
+                if let Some(ch) = source[i..].chars().next() {
+                    i += ch.len_utf8();
+                    col = col.saturating_add(1);
+                } else {
+                    break;
+                }
             }
             continue;
         }
         if i + 1 < bytes.len() && b == b'/' && bytes[i + 1] == b'*' {
-            i += 2;
             let start_line = line;
+            let start_col = col;
+            i += 2;
+            col = col.saturating_add(2);
             let mut closed = false;
             while i + 1 < bytes.len() {
                 if bytes[i] == b'\n' {
                     line = line.saturating_add(1);
+                    col = 1;
+                    i += 1;
+                    continue;
                 }
                 if bytes[i] == b'*' && bytes[i + 1] == b'/' {
                     i += 2;
+                    col = col.saturating_add(2);
                     closed = true;
                     break;
                 }
-                i += 1;
+                if let Some(ch) = source[i..].chars().next() {
+                    i += ch.len_utf8();
+                    col = col.saturating_add(1);
+                } else {
+                    break;
+                }
             }
             if !closed {
                 return Err(DslError::Parse {
                     line: start_line,
+                    col: start_col,
                     message: "unterminated block comment".to_owned(),
                 });
             }
             continue;
         }
 
+        let start_col = col;
         match b {
             b'{' => {
                 tokens.push(Token {
                     kind: TokenKind::LBrace,
                     line,
+                    col: start_col,
                 });
                 i += 1;
+                col = col.saturating_add(1);
             }
             b'}' => {
                 tokens.push(Token {
                     kind: TokenKind::RBrace,
                     line,
+                    col: start_col,
                 });
                 i += 1;
+                col = col.saturating_add(1);
             }
             b'[' => {
                 tokens.push(Token {
                     kind: TokenKind::LBracket,
                     line,
+                    col: start_col,
                 });
                 i += 1;
+                col = col.saturating_add(1);
             }
             b']' => {
                 tokens.push(Token {
                     kind: TokenKind::RBracket,
                     line,
+                    col: start_col,
                 });
                 i += 1;
+                col = col.saturating_add(1);
             }
             b'(' => {
                 tokens.push(Token {
                     kind: TokenKind::LParen,
                     line,
+                    col: start_col,
                 });
                 i += 1;
+                col = col.saturating_add(1);
             }
             b')' => {
                 tokens.push(Token {
                     kind: TokenKind::RParen,
                     line,
+                    col: start_col,
                 });
                 i += 1;
+                col = col.saturating_add(1);
             }
             b'=' => {
                 tokens.push(Token {
                     kind: TokenKind::Eq,
                     line,
+                    col: start_col,
                 });
                 i += 1;
+                col = col.saturating_add(1);
             }
             b',' => {
                 tokens.push(Token {
                     kind: TokenKind::Comma,
                     line,
+                    col: start_col,
                 });
                 i += 1;
+                col = col.saturating_add(1);
             }
             b'"' => {
                 let start_line = line;
                 i += 1;
+                col = col.saturating_add(1);
                 let mut s = String::new();
                 let mut closed = false;
                 while i < bytes.len() {
@@ -606,14 +268,17 @@ fn tokenize_csn(source: &str) -> Result<Vec<Token>, DslError> {
                     if c == b'\n' || c == b'\r' {
                         return Err(DslError::Parse {
                             line: start_line,
+                            col,
                             message: "unescaped newline inside string literal".to_owned(),
                         });
                     }
                     if c == b'\\' {
                         i += 1;
+                        col = col.saturating_add(1);
                         if i >= bytes.len() {
                             return Err(DslError::Parse {
                                 line: start_line,
+                                col,
                                 message: "unterminated escape sequence in string literal"
                                     .to_owned(),
                             });
@@ -628,6 +293,7 @@ fn tokenize_csn(source: &str) -> Result<Vec<Token>, DslError> {
                                 let ch = source[i..].chars().next().unwrap_or(char::from(other));
                                 return Err(DslError::Parse {
                                     line: start_line,
+                                    col,
                                     message: format!(
                                         "unsupported escape sequence `\\{ch}` in .csn string"
                                     ),
@@ -635,34 +301,40 @@ fn tokenize_csn(source: &str) -> Result<Vec<Token>, DslError> {
                             }
                         }
                         i += 1;
+                        col = col.saturating_add(1);
                     } else if c == b'"' {
                         i += 1;
+                        col = col.saturating_add(1);
                         closed = true;
                         break;
                     } else if c < 0x20 {
                         return Err(DslError::Parse {
                             line: start_line,
+                            col,
                             message: "unescaped control character in string literal".to_owned(),
                         });
                     } else {
-                        // Preserve valid UTF-8 characters.
                         let ch = source[i..].chars().next().ok_or_else(|| DslError::Parse {
                             line: start_line,
+                            col,
                             message: "invalid UTF-8 in string literal".to_owned(),
                         })?;
                         s.push(ch);
                         i += ch.len_utf8();
+                        col = col.saturating_add(1);
                     }
                 }
                 if !closed {
                     return Err(DslError::Parse {
                         line: start_line,
+                        col: start_col,
                         message: "unterminated string literal".to_owned(),
                     });
                 }
                 tokens.push(Token {
                     kind: TokenKind::Str(s),
                     line: start_line,
+                    col: start_col,
                 });
             }
             b'0'..=b'9' => {
@@ -672,56 +344,67 @@ fn tokenize_csn(source: &str) -> Result<Vec<Token>, DslError> {
                     && (bytes[i + 1] == b'x' || bytes[i + 1] == b'X')
                 {
                     i += 2;
+                    col = col.saturating_add(2);
                     let hex_start = i;
                     while i < bytes.len() && bytes[i].is_ascii_hexdigit() {
                         i += 1;
+                        col = col.saturating_add(1);
                     }
                     if i == hex_start {
                         return Err(DslError::Parse {
                             line,
+                            col: start_col,
                             message: "empty hex integer literal".to_owned(),
                         });
                     }
                     u64::from_str_radix(&source[hex_start..i], 16).map_err(|_| DslError::Parse {
                         line,
+                        col: start_col,
                         message: format!("hex integer overflow `{}`", &source[start..i]),
                     })?
                 } else {
                     while i < bytes.len() && bytes[i].is_ascii_digit() {
                         i += 1;
+                        col = col.saturating_add(1);
                     }
                     source[start..i]
                         .parse::<u64>()
                         .map_err(|_| DslError::Parse {
                             line,
+                            col: start_col,
                             message: format!("integer overflow `{}`", &source[start..i]),
                         })?
                 };
                 if i < bytes.len() && (bytes[i].is_ascii_alphabetic() || bytes[i] == b'_') {
                     return Err(DslError::Parse {
                         line,
+                        col,
                         message: "unexpected identifier suffix on integer literal".to_owned(),
                     });
                 }
                 tokens.push(Token {
                     kind: TokenKind::Int(val),
                     line,
+                    col: start_col,
                 });
             }
             b'a'..=b'z' | b'A'..=b'Z' | b'_' => {
                 let start = i;
                 while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
                     i += 1;
+                    col = col.saturating_add(1);
                 }
                 tokens.push(Token {
                     kind: TokenKind::Ident(source[start..i].to_owned()),
                     line,
+                    col: start_col,
                 });
             }
             other => {
                 let ch = source[i..].chars().next().unwrap_or(char::from(other));
                 return Err(DslError::Parse {
                     line,
+                    col: start_col,
                     message: format!("unexpected character `{ch}` in .csn specification"),
                 });
             }
@@ -731,6 +414,7 @@ fn tokenize_csn(source: &str) -> Result<Vec<Token>, DslError> {
     tokens.push(Token {
         kind: TokenKind::Eof,
         line,
+        col,
     });
     Ok(tokens)
 }
@@ -764,58 +448,69 @@ impl<'a> CsnParser<'a> {
         tok
     }
 
-    fn expect_ident(&mut self) -> Result<(String, u32), DslError> {
+    fn eat_optional_comma(&mut self) {
+        if self.peek().kind == TokenKind::Comma {
+            self.next();
+        }
+    }
+
+    fn expect_ident(&mut self) -> Result<(String, u32, u32), DslError> {
         let tok = self.next();
         match tok.kind {
-            TokenKind::Ident(s) => Ok((s, tok.line)),
+            TokenKind::Ident(s) => Ok((s, tok.line, tok.col)),
             other => Err(DslError::Parse {
                 line: tok.line,
+                col: tok.col,
                 message: format!("expected identifier, got {other:?}"),
             }),
         }
     }
 
-    fn expect_str(&mut self) -> Result<(String, u32), DslError> {
+    fn expect_str(&mut self) -> Result<(String, u32, u32), DslError> {
         let tok = self.next();
         match tok.kind {
-            TokenKind::Str(s) => Ok((s, tok.line)),
+            TokenKind::Str(s) => Ok((s, tok.line, tok.col)),
             other => Err(DslError::Parse {
                 line: tok.line,
+                col: tok.col,
                 message: format!("expected string literal, got {other:?}"),
             }),
         }
     }
 
-    fn expect_int(&mut self) -> Result<(u64, u32), DslError> {
+    fn expect_int(&mut self) -> Result<(u64, u32, u32), DslError> {
         let tok = self.next();
         match tok.kind {
-            TokenKind::Int(v) => Ok((v, tok.line)),
+            TokenKind::Int(v) => Ok((v, tok.line, tok.col)),
             other => Err(DslError::Parse {
                 line: tok.line,
+                col: tok.col,
                 message: format!("expected integer literal, got {other:?}"),
             }),
         }
     }
 
-    fn expect_bool(&mut self) -> Result<(bool, u32), DslError> {
-        let (ident, line) = self.expect_ident()?;
+    fn expect_bool(&mut self) -> Result<(bool, u32, u32), DslError> {
+        let (ident, line, col) = self.expect_ident()?;
         match ident.as_str() {
-            "true" => Ok((true, line)),
-            "false" => Ok((false, line)),
+            "true" => Ok((true, line, col)),
+            "false" => Ok((false, line, col)),
             _ => Err(DslError::Parse {
                 line,
+                col,
                 message: format!("expected `true` or `false`, got `{ident}`"),
             }),
         }
     }
 
-    fn expect_token(&mut self, expected: TokenKind) -> Result<u32, DslError> {
+    fn expect_token(&mut self, expected: TokenKind) -> Result<(u32, u32), DslError> {
         let tok = self.next();
         if tok.kind == expected {
-            Ok(tok.line)
+            Ok((tok.line, tok.col))
         } else {
             Err(DslError::Parse {
                 line: tok.line,
+                col: tok.col,
                 message: format!("expected {expected:?}, got {:?}", tok.kind),
             })
         }
@@ -825,7 +520,7 @@ impl<'a> CsnParser<'a> {
         self.expect_token(TokenKind::LBracket)?;
         let mut items = Vec::new();
         while self.peek().kind != TokenKind::RBracket {
-            let (s, _) = self.expect_str()?;
+            let (s, _, _) = self.expect_str()?;
             items.push(s);
             if self.peek().kind == TokenKind::Comma {
                 self.next();
@@ -841,14 +536,16 @@ impl<'a> CsnParser<'a> {
         self.expect_token(TokenKind::LBracket)?;
         let mut items = Vec::new();
         while self.peek().kind != TokenKind::RBracket {
-            let (v, line) = self.expect_int()?;
+            let (v, line, col) = self.expect_int()?;
             let code = u16::try_from(v).map_err(|_| DslError::Parse {
                 line,
+                col,
                 message: format!("status code {v} exceeds u16"),
             })?;
             if !(100..=599).contains(&code) {
                 return Err(DslError::Parse {
                     line,
+                    col,
                     message: format!("deny status code {code} must be in 100..=599"),
                 });
             }
@@ -864,13 +561,14 @@ impl<'a> CsnParser<'a> {
     }
 
     fn parse_document(&mut self) -> Result<CaissonGuardSpecV1, DslError> {
-        let (decl_kw, decl_line) = self.expect_ident()?;
+        let (decl_kw, decl_line, decl_col) = self.expect_ident()?;
         let default_kind = match decl_kw.as_str() {
             "guard" => GuardKind::BeeShieldEnvoyWasm,
             "declassifier" => GuardKind::CaplockC7Declassifier,
             _ => {
                 return Err(DslError::Parse {
                     line: decl_line,
+                    col: decl_col,
                     message: format!(
                         "expected top-level `guard` or `declassifier`, got `{decl_kw}`"
                     ),
@@ -878,10 +576,11 @@ impl<'a> CsnParser<'a> {
             }
         };
 
-        let (name, name_line) = self.expect_str()?;
+        let (name, name_line, name_col) = self.expect_str()?;
         if name.trim().is_empty() {
             return Err(DslError::Parse {
                 line: name_line,
+                col: name_col,
                 message: "guard/declassifier name must be non-empty".to_owned(),
             });
         }
@@ -903,10 +602,11 @@ impl<'a> CsnParser<'a> {
         let mut output_schema: Option<DeclassifierSchemaSpec> = None;
 
         while self.peek().kind != TokenKind::RBrace && self.peek().kind != TokenKind::Eof {
-            let (key, line) = self.expect_ident()?;
+            let (key, line, col) = self.expect_ident()?;
             if !seen_keys.insert(key.clone()) {
                 return Err(DslError::Parse {
                     line,
+                    col,
                     message: format!("duplicate top-level key or block `{key}`"),
                 });
             }
@@ -923,23 +623,24 @@ impl<'a> CsnParser<'a> {
                 }
                 "spec_id" => {
                     self.expect_token(TokenKind::Eq)?;
-                    let (v, _) = self.expect_str()?;
+                    let (v, _, _) = self.expect_str()?;
                     spec_id = Some(v);
                 }
                 "version" => {
                     self.expect_token(TokenKind::Eq)?;
-                    let (v, _) = self.expect_str()?;
+                    let (v, _, _) = self.expect_str()?;
                     version = Some(v);
                 }
                 "kind" => {
                     self.expect_token(TokenKind::Eq)?;
-                    let (v, vline) = self.expect_str()?;
+                    let (v, vline, vcol) = self.expect_str()?;
                     let parsed = match v.as_str() {
                         "BEE_SHIELD_ENVOY_WASM" => GuardKind::BeeShieldEnvoyWasm,
                         "CAPLOCK_C7_DECLASSIFIER" => GuardKind::CaplockC7Declassifier,
                         _ => {
                             return Err(DslError::Parse {
                                 line: vline,
+                                col: vcol,
                                 message: format!("unknown guard kind `{v}`"),
                             });
                         }
@@ -947,6 +648,7 @@ impl<'a> CsnParser<'a> {
                     if parsed != default_kind {
                         return Err(DslError::Parse {
                             line: vline,
+                            col: vcol,
                             message: format!(
                                 "declaration `{decl_kw}` conflicts with explicit kind `{v}`"
                             ),
@@ -956,10 +658,11 @@ impl<'a> CsnParser<'a> {
                 }
                 "cve_id" => {
                     self.expect_token(TokenKind::Eq)?;
-                    let (v, vline) = self.expect_str()?;
+                    let (v, vline, vcol) = self.expect_str()?;
                     if !is_valid_public_cve_id(&v) {
                         return Err(DslError::Parse {
                             line: vline,
+                            col: vcol,
                             message: format!("invalid CVE identifier `{v}`"),
                         });
                     }
@@ -967,10 +670,11 @@ impl<'a> CsnParser<'a> {
                 }
                 "disclosure_date" => {
                     self.expect_token(TokenKind::Eq)?;
-                    let (v, vline) = self.expect_str()?;
+                    let (v, vline, vcol) = self.expect_str()?;
                     if parse_iso_date_strict(&v).is_none() {
                         return Err(DslError::Parse {
                             line: vline,
+                            col: vcol,
                             message: format!("invalid ISO-8601 disclosure_date `{v}`"),
                         });
                     }
@@ -978,7 +682,7 @@ impl<'a> CsnParser<'a> {
                 }
                 "target_purl" => {
                     self.expect_token(TokenKind::Eq)?;
-                    let (v, _) = self.expect_str()?;
+                    let (v, _, _) = self.expect_str()?;
                     target_purl = Some(v);
                 }
                 "target_symbols" => {
@@ -991,7 +695,7 @@ impl<'a> CsnParser<'a> {
                 }
                 "predicate_summary" => {
                     self.expect_token(TokenKind::Eq)?;
-                    let (v, _) = self.expect_str()?;
+                    let (v, _, _) = self.expect_str()?;
                     predicate_summary = Some(v);
                 }
                 "expected_deny_status_codes" => {
@@ -1001,10 +705,12 @@ impl<'a> CsnParser<'a> {
                 other => {
                     return Err(DslError::Parse {
                         line,
+                        col,
                         message: format!("unknown field or block `{other}` in .csn specification"),
                     });
                 }
             }
+            self.eat_optional_comma();
         }
 
         self.expect_token(TokenKind::RBrace)?;
@@ -1012,6 +718,7 @@ impl<'a> CsnParser<'a> {
             let extra = self.peek();
             return Err(DslError::Parse {
                 line: extra.line,
+                col: extra.col,
                 message: format!(
                     "unexpected trailing token {:?} after closing brace",
                     extra.kind
@@ -1021,14 +728,17 @@ impl<'a> CsnParser<'a> {
 
         let spec_id = spec_id.ok_or_else(|| DslError::Parse {
             line: decl_line,
+            col: decl_col,
             message: "missing required field `spec_id`".to_owned(),
         })?;
         let version = version.ok_or_else(|| DslError::Parse {
             line: decl_line,
+            col: decl_col,
             message: "missing required field `version`".to_owned(),
         })?;
         let predicate_summary = predicate_summary.ok_or_else(|| DslError::Parse {
             line: decl_line,
+            col: decl_col,
             message: "missing required field `predicate_summary`".to_owned(),
         })?;
         let kind = explicit_kind.unwrap_or(default_kind);
@@ -1038,6 +748,7 @@ impl<'a> CsnParser<'a> {
         if kind == GuardKind::BeeShieldEnvoyWasm && rules.is_empty() {
             return Err(DslError::Parse {
                 line: decl_line,
+                col: decl_col,
                 message: "BeeShieldEnvoyWasm guard requires at least one rule in `rules { ... }`"
                     .to_owned(),
             });
@@ -1076,24 +787,27 @@ impl<'a> CsnParser<'a> {
         let mut seen = BTreeSet::new();
 
         while self.peek().kind != TokenKind::RBrace && self.peek().kind != TokenKind::Eof {
-            let (key, line) = self.expect_ident()?;
+            let (key, line, col) = self.expect_ident()?;
             if !seen.insert(key.clone()) {
                 return Err(DslError::Parse {
                     line,
+                    col,
                     message: format!("duplicate bound `{key}`"),
                 });
             }
             self.expect_token(TokenKind::Eq)?;
-            let (val, vline) = self.expect_int()?;
+            let (val, vline, vcol) = self.expect_int()?;
             match key.as_str() {
                 "max_input_bytes" => {
                     let v = u32::try_from(val).map_err(|_| DslError::Parse {
                         line: vline,
+                        col: vcol,
                         message: "max_input_bytes exceeds u32".to_owned(),
                     })?;
                     if v == 0 || v > MAX_ALLOWED_INPUT_BYTES {
                         return Err(DslError::Parse {
                             line: vline,
+                            col: vcol,
                             message: format!(
                                 "max_input_bytes={v} must be in 1..={MAX_ALLOWED_INPUT_BYTES}"
                             ),
@@ -1104,11 +818,13 @@ impl<'a> CsnParser<'a> {
                 "max_output_bytes" => {
                     let v = u32::try_from(val).map_err(|_| DslError::Parse {
                         line: vline,
+                        col: vcol,
                         message: "max_output_bytes exceeds u32".to_owned(),
                     })?;
                     if v == 0 || v > MAX_ALLOWED_OUTPUT_BYTES {
                         return Err(DslError::Parse {
                             line: vline,
+                            col: vcol,
                             message: format!(
                                 "max_output_bytes={v} must be in 1..={MAX_ALLOWED_OUTPUT_BYTES}"
                             ),
@@ -1120,6 +836,7 @@ impl<'a> CsnParser<'a> {
                     if val == 0 || val > MAX_REQUEST_FUEL {
                         return Err(DslError::Parse {
                             line: vline,
+                            col: vcol,
                             message: format!("max_fuel={val} must be in 1..={MAX_REQUEST_FUEL}"),
                         });
                     }
@@ -1128,11 +845,13 @@ impl<'a> CsnParser<'a> {
                 "max_memory_pages" => {
                     let v = u32::try_from(val).map_err(|_| DslError::Parse {
                         line: vline,
+                        col: vcol,
                         message: "max_memory_pages exceeds u32".to_owned(),
                     })?;
                     if v == 0 || v > MAX_WASM_MEMORY_PAGES {
                         return Err(DslError::Parse {
                             line: vline,
+                            col: vcol,
                             message: format!(
                                 "max_memory_pages={v} must be in 1..={MAX_WASM_MEMORY_PAGES}"
                             ),
@@ -1143,11 +862,13 @@ impl<'a> CsnParser<'a> {
                 "max_stack_bytes" => {
                     let v = u32::try_from(val).map_err(|_| DslError::Parse {
                         line: vline,
+                        col: vcol,
                         message: "max_stack_bytes exceeds u32".to_owned(),
                     })?;
                     if v == 0 || v > MAX_STACK_FRAME_BYTES {
                         return Err(DslError::Parse {
                             line: vline,
+                            col: vcol,
                             message: format!(
                                 "max_stack_bytes={v} must be in 1..={MAX_STACK_FRAME_BYTES}"
                             ),
@@ -1158,10 +879,12 @@ impl<'a> CsnParser<'a> {
                 other => {
                     return Err(DslError::Parse {
                         line,
+                        col,
                         message: format!("unknown resource bound `{other}`"),
                     });
                 }
             }
+            self.eat_optional_comma();
         }
         self.expect_token(TokenKind::RBrace)?;
         Ok(bounds)
@@ -1172,24 +895,26 @@ impl<'a> CsnParser<'a> {
         let mut rules = Vec::new();
         while self.peek().kind != TokenKind::RBrace && self.peek().kind != TokenKind::Eof {
             rules.push(self.parse_single_rule()?);
+            self.eat_optional_comma();
         }
         self.expect_token(TokenKind::RBrace)?;
         Ok(rules)
     }
 
     fn parse_single_rule(&mut self) -> Result<WireRuleSpec, DslError> {
-        let (rule_name, line) = self.expect_ident()?;
+        let (rule_name, line, col) = self.expect_ident()?;
         self.expect_token(TokenKind::LParen)?;
         let args = self.parse_call_args()?;
         self.expect_token(TokenKind::RParen)?;
 
         match rule_name.as_str() {
             "max_length" => {
-                let max_len = args.require_u32_pos_or_named(0, "max_len", line)?;
-                let deny_code = args.require_deny_code(line)?;
+                let max_len = args.require_u32_pos_or_named(0, "max_len", line, col)?;
+                let deny_code = args.require_deny_code(line, col)?;
                 if max_len == 0 || max_len > MAX_ALLOWED_INPUT_BYTES {
                     return Err(DslError::Parse {
                         line,
+                        col,
                         message: format!(
                             "max_length({max_len}) must be in 1..={MAX_ALLOWED_INPUT_BYTES}"
                         ),
@@ -1198,15 +923,16 @@ impl<'a> CsnParser<'a> {
                 Ok(WireRuleSpec::MaxLength { max_len, deny_code })
             }
             "require_prefix" => {
-                let offset = args.require_u32_pos_or_named(0, "offset", line)?;
-                let bytes_hex = args.require_str_named("hex", line)?;
-                let deny_code = args.require_deny_code(line)?;
+                let offset = args.require_u32_pos_or_named(0, "offset", line, col)?;
+                let bytes_hex = args.require_str_named("hex", line, col)?;
+                let deny_code = args.require_deny_code(line, col)?;
                 if bytes_hex.is_empty()
                     || bytes_hex.len() % 2 != 0
                     || hex::decode(&bytes_hex).is_err()
                 {
                     return Err(DslError::Parse {
                         line,
+                        col,
                         message: format!("invalid hex byte prefix `{bytes_hex}`"),
                     });
                 }
@@ -1217,14 +943,15 @@ impl<'a> CsnParser<'a> {
                 })
             }
             "u16_range" => {
-                let field = args.require_str_named("field", line)?;
-                let offset = args.require_u32_named("offset", line)?;
-                let min = args.require_u16_named("min", line)?;
-                let max = args.require_u16_named("max", line)?;
-                let deny_code = args.require_deny_code(line)?;
+                let field = args.require_str_named("field", line, col)?;
+                let offset = args.require_u32_named("offset", line, col)?;
+                let min = args.require_u16_named("min", line, col)?;
+                let max = args.require_u16_named("max", line, col)?;
+                let deny_code = args.require_deny_code(line, col)?;
                 if min > max {
                     return Err(DslError::Parse {
                         line,
+                        col,
                         message: format!("u16_range min ({min}) > max ({max})"),
                     });
                 }
@@ -1237,9 +964,9 @@ impl<'a> CsnParser<'a> {
                 })
             }
             "deny_regex" => {
-                let name = args.require_str_named("name", line)?;
-                let pattern = args.require_str_named("pattern", line)?;
-                let deny_code = args.require_deny_code(line)?;
+                let name = args.require_str_named("name", line, col)?;
+                let pattern = args.require_str_named("pattern", line, col)?;
+                let deny_code = args.require_deny_code(line, col)?;
                 Ok(WireRuleSpec::DenyRegex {
                     name,
                     pattern,
@@ -1247,9 +974,9 @@ impl<'a> CsnParser<'a> {
                 })
             }
             "require_regex" => {
-                let name = args.require_str_named("name", line)?;
-                let pattern = args.require_str_named("pattern", line)?;
-                let deny_code = args.require_deny_code(line)?;
+                let name = args.require_str_named("name", line, col)?;
+                let pattern = args.require_str_named("pattern", line, col)?;
+                let deny_code = args.require_deny_code(line, col)?;
                 Ok(WireRuleSpec::RequireRegex {
                     name,
                     pattern,
@@ -1257,23 +984,154 @@ impl<'a> CsnParser<'a> {
                 })
             }
             "forbid_trailing_bytes" => {
-                let deny_code = args.require_deny_code(line)?;
+                let deny_code = args.require_deny_code(line, col)?;
                 Ok(WireRuleSpec::ForbidTrailingBytes { deny_code })
             }
             "reject_http_smuggling" => {
-                let deny_code = args.require_deny_code(line)?;
+                let deny_code = args.require_deny_code(line, col)?;
                 Ok(WireRuleSpec::RejectHttpSmuggling { deny_code })
             }
-            "tls_clienthello_max_ext_len" => {
-                let max_ext_len = args.require_u16_pos_or_named(0, "max_ext_len", line)?;
-                let deny_code = args.require_deny_code(line)?;
+            "tls_clienthello_max_ext_len" | "tls_client_hello_max_ext_len" => {
+                let max_ext_len = args.require_u16_pos_or_named(0, "max_ext_len", line, col)?;
+                let deny_code = args.require_deny_code(line, col)?;
                 Ok(WireRuleSpec::TlsClientHelloMaxExtLen {
                     max_ext_len,
                     deny_code,
                 })
             }
+            "json_frame" => {
+                let max_depth_u32 = args
+                    .optional_u32_pos_or_named(0, "max_depth", line, col)?
+                    .unwrap_or(8);
+                let max_depth = u8::try_from(max_depth_u32).map_err(|_| DslError::Parse {
+                    line,
+                    col,
+                    message: format!("json_frame max_depth={max_depth_u32} exceeds u8"),
+                })?;
+                if max_depth == 0 || max_depth > MAX_ALLOWED_JSON_DEPTH {
+                    return Err(DslError::Parse {
+                        line,
+                        col,
+                        message: format!(
+                            "json_frame max_depth={max_depth} must be in 1..={MAX_ALLOWED_JSON_DEPTH}"
+                        ),
+                    });
+                }
+                let reject_duplicate_keys = args
+                    .optional_bool_named("reject_duplicate_keys", line, col)?
+                    .unwrap_or(true);
+                let deny_code = args.require_deny_code(line, col)?;
+                Ok(WireRuleSpec::JsonFrame {
+                    max_depth,
+                    reject_duplicate_keys,
+                    deny_code,
+                })
+            }
+            "mqtt_packet_frame" => {
+                let max_remaining_len =
+                    args.require_u32_pos_or_named(0, "max_remaining_len", line, col)?;
+                let deny_code = args.require_deny_code(line, col)?;
+                if max_remaining_len == 0 || max_remaining_len > MAX_ALLOWED_INPUT_BYTES {
+                    return Err(DslError::Parse {
+                        line,
+                        col,
+                        message: format!(
+                            "mqtt_packet_frame max_remaining_len={max_remaining_len} must be in 1..={MAX_ALLOWED_INPUT_BYTES}"
+                        ),
+                    });
+                }
+                Ok(WireRuleSpec::MqttPacketFrame {
+                    max_remaining_len,
+                    deny_code,
+                })
+            }
+            "dns_packet_frame" => {
+                let max_questions = args
+                    .optional_u16_pos_or_named(0, "max_questions", line, col)?
+                    .unwrap_or(4);
+                let deny_code = args.require_deny_code(line, col)?;
+                if max_questions == 0 || max_questions > 64 {
+                    return Err(DslError::Parse {
+                        line,
+                        col,
+                        message: format!(
+                            "dns_packet_frame max_questions={max_questions} must be in 1..=64"
+                        ),
+                    });
+                }
+                Ok(WireRuleSpec::DnsPacketFrame {
+                    max_questions,
+                    deny_code,
+                })
+            }
+            "modbus_tcp_frame" => {
+                let max_pdu_len = args
+                    .optional_u16_pos_or_named(0, "max_pdu_len", line, col)?
+                    .unwrap_or(253);
+                let deny_code = args.require_deny_code(line, col)?;
+                if max_pdu_len == 0 || max_pdu_len > 253 {
+                    return Err(DslError::Parse {
+                        line,
+                        col,
+                        message: format!(
+                            "modbus_tcp_frame max_pdu_len={max_pdu_len} must be in 1..=253"
+                        ),
+                    });
+                }
+                Ok(WireRuleSpec::ModbusTcpFrame {
+                    max_pdu_len,
+                    deny_code,
+                })
+            }
+            "length_prefixed_frame" => {
+                let offset = args.require_u32_named("offset", line, col)?;
+                let width_u32 = args.require_u32_named("width", line, col)?;
+                let width = u8::try_from(width_u32).map_err(|_| DslError::Parse {
+                    line,
+                    col,
+                    message: format!("length_prefixed_frame width={width_u32} exceeds u8"),
+                })?;
+                if !matches!(width, 1 | 2 | 4) {
+                    return Err(DslError::Parse {
+                        line,
+                        col,
+                        message: format!(
+                            "length_prefixed_frame width must be 1, 2, or 4 (got {width})"
+                        ),
+                    });
+                }
+                let header_bytes = args.require_u32_named("header_bytes", line, col)?;
+                let max_payload_len = args.require_u32_named("max_payload_len", line, col)?;
+                let deny_code = args.require_deny_code(line, col)?;
+                if offset.saturating_add(u32::from(width)) > header_bytes {
+                    return Err(DslError::Parse {
+                        line,
+                        col,
+                        message: format!(
+                            "length_prefixed_frame offset ({offset}) + width ({width}) exceeds header_bytes ({header_bytes})"
+                        ),
+                    });
+                }
+                if max_payload_len == 0 || max_payload_len > MAX_ALLOWED_INPUT_BYTES {
+                    return Err(DslError::Parse {
+                        line,
+                        col,
+                        message: format!(
+                            "length_prefixed_frame max_payload_len={max_payload_len} must be in 1..={MAX_ALLOWED_INPUT_BYTES}"
+                        ),
+                    });
+                }
+                Ok(WireRuleSpec::LengthPrefixedFrame {
+                    offset,
+                    width,
+                    header_bytes,
+                    max_payload_len,
+                    deny_code,
+                })
+            }
             other => Err(DslError::Parse {
                 line,
+                col,
                 message: format!("unknown wire rule `{other}`"),
             }),
         }
@@ -1286,7 +1144,6 @@ impl<'a> CsnParser<'a> {
         while self.peek().kind != TokenKind::RParen && self.peek().kind != TokenKind::Eof {
             let tok = self.peek().clone();
             if let TokenKind::Ident(arg_name) = tok.kind {
-                // Look ahead for `=`.
                 let is_named = self
                     .tokens
                     .get(self.pos + 1)
@@ -1298,12 +1155,14 @@ impl<'a> CsnParser<'a> {
                     if named.insert(arg_name.clone(), val).is_some() {
                         return Err(DslError::Parse {
                             line: tok.line,
+                            col: tok.col,
                             message: format!("duplicate named argument `{arg_name}`"),
                         });
                     }
                 } else {
                     return Err(DslError::Parse {
                         line: tok.line,
+                        col: tok.col,
                         message: format!(
                             "unexpected bare identifier `{arg_name}` in rule arguments"
                         ),
@@ -1323,23 +1182,27 @@ impl<'a> CsnParser<'a> {
         Ok(CallArgs { positional, named })
     }
 
-    fn parse_arg_value(&mut self) -> Result<(ArgVal, u32), DslError> {
+    fn parse_arg_value(&mut self) -> Result<(ArgVal, u32, u32), DslError> {
         let tok = self.next();
         match tok.kind {
-            TokenKind::Int(v) => Ok((ArgVal::Int(v), tok.line)),
-            TokenKind::Str(s) => Ok((ArgVal::Str(s), tok.line)),
+            TokenKind::Int(v) => Ok((ArgVal::Int(v), tok.line, tok.col)),
+            TokenKind::Str(s) => Ok((ArgVal::Str(s), tok.line, tok.col)),
+            TokenKind::Ident(ref s) if s == "true" => Ok((ArgVal::Bool(true), tok.line, tok.col)),
+            TokenKind::Ident(ref s) if s == "false" => Ok((ArgVal::Bool(false), tok.line, tok.col)),
             other => Err(DslError::Parse {
                 line: tok.line,
-                message: format!("expected integer or string argument, got {other:?}"),
+                col: tok.col,
+                message: format!("expected integer, boolean, or string argument, got {other:?}"),
             }),
         }
     }
 
     fn parse_output_schema_block(&mut self) -> Result<DeclassifierSchemaSpec, DslError> {
-        let (schema_name, name_line) = self.expect_str()?;
+        let (schema_name, name_line, name_col) = self.expect_str()?;
         if schema_name.trim().is_empty() {
             return Err(DslError::Parse {
                 line: name_line,
+                col: name_col,
                 message: "output_schema name must be non-empty".to_owned(),
             });
         }
@@ -1350,18 +1213,20 @@ impl<'a> CsnParser<'a> {
         let mut fields: BTreeMap<String, DeclassifierFieldSpec> = BTreeMap::new();
 
         while self.peek().kind != TokenKind::RBrace && self.peek().kind != TokenKind::Eof {
-            let (kw, line) = self.expect_ident()?;
+            let (kw, line, col) = self.expect_ident()?;
             match kw.as_str() {
                 "max_depth" => {
                     self.expect_token(TokenKind::Eq)?;
-                    let (v, vline) = self.expect_int()?;
+                    let (v, vline, vcol) = self.expect_int()?;
                     let d = u8::try_from(v).map_err(|_| DslError::Parse {
                         line: vline,
+                        col: vcol,
                         message: format!("max_depth={v} exceeds u8"),
                     })?;
                     if d == 0 || d > MAX_ALLOWED_JSON_DEPTH {
                         return Err(DslError::Parse {
                             line: vline,
+                            col: vcol,
                             message: format!(
                                 "max_depth={d} must be in 1..={MAX_ALLOWED_JSON_DEPTH}"
                             ),
@@ -1371,10 +1236,11 @@ impl<'a> CsnParser<'a> {
                 }
                 "reject_duplicate_keys" => {
                     self.expect_token(TokenKind::Eq)?;
-                    let (flag, fline) = self.expect_bool()?;
+                    let (flag, fline, fcol) = self.expect_bool()?;
                     if !flag {
                         return Err(DslError::Parse {
                             line: fline,
+                            col: fcol,
                             message:
                                 "reject_duplicate_keys must be `true` for C7 fail-closed safety"
                                     .to_owned(),
@@ -1383,7 +1249,7 @@ impl<'a> CsnParser<'a> {
                     reject_duplicate_keys = Some(true);
                 }
                 "field" => {
-                    let (field_name, fname_line) = self.expect_str()?;
+                    let (field_name, fname_line, fname_col) = self.expect_str()?;
                     if field_name.trim().is_empty()
                         || !field_name
                             .bytes()
@@ -1391,6 +1257,7 @@ impl<'a> CsnParser<'a> {
                     {
                         return Err(DslError::Parse {
                             line: fname_line,
+                            col: fname_col,
                             message: format!(
                                 "invalid output_schema field name `{field_name}` (expected ASCII identifier)"
                             ),
@@ -1401,6 +1268,7 @@ impl<'a> CsnParser<'a> {
                     if fields.insert(field_name.clone(), spec).is_some() {
                         return Err(DslError::Parse {
                             line: fname_line,
+                            col: fname_col,
                             message: format!("duplicate output_schema field `{field_name}`"),
                         });
                     }
@@ -1408,16 +1276,19 @@ impl<'a> CsnParser<'a> {
                 other => {
                     return Err(DslError::Parse {
                         line,
+                        col,
                         message: format!("unknown directive `{other}` in output_schema"),
                     });
                 }
             }
+            self.eat_optional_comma();
         }
         self.expect_token(TokenKind::RBrace)?;
 
         if fields.is_empty() {
             return Err(DslError::Parse {
                 line: name_line,
+                col: name_col,
                 message: "output_schema must declare at least one finite field".to_owned(),
             });
         }
@@ -1431,23 +1302,25 @@ impl<'a> CsnParser<'a> {
     }
 
     fn parse_field_domain(&mut self, name: String) -> Result<DeclassifierFieldSpec, DslError> {
-        let (kind_kw, line) = self.expect_ident()?;
+        let (kind_kw, line, col) = self.expect_ident()?;
         match kind_kw.as_str() {
             "enum" => {
                 self.expect_token(TokenKind::LParen)?;
                 let mut values = Vec::new();
                 let mut unique = BTreeSet::new();
                 while self.peek().kind != TokenKind::RParen && self.peek().kind != TokenKind::Eof {
-                    let (v, vline) = self.expect_str()?;
+                    let (v, vline, vcol) = self.expect_str()?;
                     if v.is_empty() || v.bytes().any(|b| b < 0x20 || b == b'"' || b == b'\\') {
                         return Err(DslError::Parse {
                             line: vline,
+                            col: vcol,
                             message: format!("invalid enum literal `{v}`"),
                         });
                     }
                     if !unique.insert(v.clone()) {
                         return Err(DslError::Parse {
                             line: vline,
+                            col: vcol,
                             message: format!("duplicate enum value `{v}` in field `{name}`"),
                         });
                     }
@@ -1462,6 +1335,7 @@ impl<'a> CsnParser<'a> {
                 if values.is_empty() {
                     return Err(DslError::Parse {
                         line,
+                        col,
                         message: format!(
                             "enum field `{name}` must have at least one allowed value"
                         ),
@@ -1480,11 +1354,12 @@ impl<'a> CsnParser<'a> {
                 self.expect_token(TokenKind::LParen)?;
                 let args = self.parse_call_args()?;
                 self.expect_token(TokenKind::RParen)?;
-                let min_v = args.require_u64_pos_or_named(0, "min", line)?;
-                let max_v = args.require_u64_pos_or_named(1, "max", line)?;
+                let min_v = args.require_u64_pos_or_named(0, "min", line, col)?;
+                let max_v = args.require_u64_pos_or_named(1, "max", line, col)?;
                 if min_v > max_v {
                     return Err(DslError::Parse {
                         line,
+                        col,
                         message: format!("u64_range min ({min_v}) > max ({max_v})"),
                     });
                 }
@@ -1515,10 +1390,11 @@ impl<'a> CsnParser<'a> {
                 self.expect_token(TokenKind::LParen)?;
                 let args = self.parse_call_args()?;
                 self.expect_token(TokenKind::RParen)?;
-                let max_len = args.require_u32_pos_or_named(0, "max_len", line)?;
+                let max_len = args.require_u32_pos_or_named(0, "max_len", line, col)?;
                 if max_len == 0 || max_len > MAX_ALLOWED_ASCII_ID_LEN {
                     return Err(DslError::Parse {
                         line,
+                        col,
                         message: format!(
                             "ascii_id max_len={max_len} must be in 1..={MAX_ALLOWED_ASCII_ID_LEN}"
                         ),
@@ -1535,6 +1411,7 @@ impl<'a> CsnParser<'a> {
             }
             other => Err(DslError::Parse {
                 line,
+                col,
                 message: format!("unsupported output_schema field domain `{other}`"),
             }),
         }
@@ -1545,64 +1422,148 @@ impl<'a> CsnParser<'a> {
 enum ArgVal {
     Int(u64),
     Str(String),
+    Bool(bool),
 }
 
 struct CallArgs {
-    positional: Vec<(ArgVal, u32)>,
-    named: BTreeMap<String, (ArgVal, u32)>,
+    positional: Vec<(ArgVal, u32, u32)>,
+    named: BTreeMap<String, (ArgVal, u32, u32)>,
 }
 
 impl CallArgs {
-    fn require_deny_code(&self, default_line: u32) -> Result<u16, DslError> {
-        let code = self.require_u16_named("deny", default_line)?;
+    fn require_deny_code(&self, default_line: u32, default_col: u32) -> Result<u16, DslError> {
+        let code = self.require_u16_named("deny", default_line, default_col)?;
         if !(100..=599).contains(&code) {
             return Err(DslError::Parse {
                 line: default_line,
+                col: default_col,
                 message: format!("deny status code {code} must be in 100..=599"),
             });
         }
         Ok(code)
     }
 
-    fn require_str_named(&self, key: &str, default_line: u32) -> Result<String, DslError> {
-        let Some((val, line)) = self.named.get(key) else {
+    fn require_str_named(
+        &self,
+        key: &str,
+        default_line: u32,
+        default_col: u32,
+    ) -> Result<String, DslError> {
+        let Some((val, line, col)) = self.named.get(key) else {
             return Err(DslError::Parse {
                 line: default_line,
+                col: default_col,
                 message: format!("missing required named string argument `{key}`"),
             });
         };
         match val {
             ArgVal::Str(s) => Ok(s.clone()),
-            ArgVal::Int(_) => Err(DslError::Parse {
+            _ => Err(DslError::Parse {
                 line: *line,
+                col: *col,
                 message: format!("argument `{key}` must be a string"),
             }),
         }
     }
 
-    fn require_u32_named(&self, key: &str, default_line: u32) -> Result<u32, DslError> {
-        let Some((val, line)) = self.named.get(key) else {
+    fn optional_bool_named(
+        &self,
+        key: &str,
+        _default_line: u32,
+        _default_col: u32,
+    ) -> Result<Option<bool>, DslError> {
+        let Some((val, line, col)) = self.named.get(key) else {
+            return Ok(None);
+        };
+        match val {
+            ArgVal::Bool(b) => Ok(Some(*b)),
+            _ => Err(DslError::Parse {
+                line: *line,
+                col: *col,
+                message: format!("argument `{key}` must be a boolean (`true` or `false`)"),
+            }),
+        }
+    }
+
+    fn require_u32_named(
+        &self,
+        key: &str,
+        default_line: u32,
+        default_col: u32,
+    ) -> Result<u32, DslError> {
+        let Some((val, line, col)) = self.named.get(key) else {
             return Err(DslError::Parse {
                 line: default_line,
+                col: default_col,
                 message: format!("missing required named integer argument `{key}`"),
             });
         };
         match val {
             ArgVal::Int(v) => u32::try_from(*v).map_err(|_| DslError::Parse {
                 line: *line,
+                col: *col,
                 message: format!("argument `{key}` value {v} exceeds u32"),
             }),
-            ArgVal::Str(_) => Err(DslError::Parse {
+            _ => Err(DslError::Parse {
                 line: *line,
+                col: *col,
                 message: format!("argument `{key}` must be an integer"),
             }),
         }
     }
 
-    fn require_u16_named(&self, key: &str, default_line: u32) -> Result<u16, DslError> {
-        let v = self.require_u32_named(key, default_line)?;
+    fn require_u16_named(
+        &self,
+        key: &str,
+        default_line: u32,
+        default_col: u32,
+    ) -> Result<u16, DslError> {
+        let v = self.require_u32_named(key, default_line, default_col)?;
         u16::try_from(v).map_err(|_| DslError::Parse {
             line: default_line,
+            col: default_col,
+            message: format!("argument `{key}` value {v} exceeds u16"),
+        })
+    }
+
+    fn optional_u32_pos_or_named(
+        &self,
+        idx: usize,
+        key: &str,
+        default_line: u32,
+        default_col: u32,
+    ) -> Result<Option<u32>, DslError> {
+        let entry = self.named.get(key).or_else(|| self.positional.get(idx));
+        let Some((val, line, col)) = entry else {
+            return Ok(None);
+        };
+        match val {
+            ArgVal::Int(v) => u32::try_from(*v).map(Some).map_err(|_| DslError::Parse {
+                line: *line,
+                col: *col,
+                message: format!("argument `{key}` value {v} exceeds u32"),
+            }),
+            _ => Err(DslError::Parse {
+                line: default_line,
+                col: default_col,
+                message: format!("argument `{key}` must be an integer"),
+            }),
+        }
+    }
+
+    fn optional_u16_pos_or_named(
+        &self,
+        idx: usize,
+        key: &str,
+        default_line: u32,
+        default_col: u32,
+    ) -> Result<Option<u16>, DslError> {
+        let Some(v) = self.optional_u32_pos_or_named(idx, key, default_line, default_col)? else {
+            return Ok(None);
+        };
+        u16::try_from(v).map(Some).map_err(|_| DslError::Parse {
+            line: default_line,
+            col: default_col,
             message: format!("argument `{key}` value {v} exceeds u16"),
         })
     }
@@ -1612,18 +1573,21 @@ impl CallArgs {
         idx: usize,
         key: &str,
         default_line: u32,
+        default_col: u32,
     ) -> Result<u64, DslError> {
         let entry = self.named.get(key).or_else(|| self.positional.get(idx));
-        let Some((val, line)) = entry else {
+        let Some((val, line, col)) = entry else {
             return Err(DslError::Parse {
                 line: default_line,
+                col: default_col,
                 message: format!("missing required integer argument `{key}`"),
             });
         };
         match val {
             ArgVal::Int(v) => Ok(*v),
-            ArgVal::Str(_) => Err(DslError::Parse {
+            _ => Err(DslError::Parse {
                 line: *line,
+                col: *col,
                 message: format!("argument `{key}` must be an integer"),
             }),
         }
@@ -1634,10 +1598,12 @@ impl CallArgs {
         idx: usize,
         key: &str,
         default_line: u32,
+        default_col: u32,
     ) -> Result<u32, DslError> {
-        let v = self.require_u64_pos_or_named(idx, key, default_line)?;
+        let v = self.require_u64_pos_or_named(idx, key, default_line, default_col)?;
         u32::try_from(v).map_err(|_| DslError::Parse {
             line: default_line,
+            col: default_col,
             message: format!("argument `{key}` value {v} exceeds u32"),
         })
     }
@@ -1647,10 +1613,12 @@ impl CallArgs {
         idx: usize,
         key: &str,
         default_line: u32,
+        default_col: u32,
     ) -> Result<u16, DslError> {
-        let v = self.require_u32_pos_or_named(idx, key, default_line)?;
+        let v = self.require_u32_pos_or_named(idx, key, default_line, default_col)?;
         u16::try_from(v).map_err(|_| DslError::Parse {
             line: default_line,
+            col: default_col,
             message: format!("argument `{key}` value {v} exceeds u16"),
         })
     }

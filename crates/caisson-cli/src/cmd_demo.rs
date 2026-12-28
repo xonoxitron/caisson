@@ -1,4 +1,4 @@
-//! Implementation of `caisson demo [--json]` — self-contained end-to-end foundry demonstration
+//! Implementation of `caisson demo [--json]` -- self-contained end-to-end foundry demonstration
 //! emitting `caisson.demo.report/v1` (zero host disk writes; works in `--read-only` containers).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,8 +19,9 @@ use caisson_sign::{
     verify_declassifier_offline, BeeForgeRequest, DeclassifierForgeRequest, FrostQuorumSealParams,
 };
 use caisson_verify::{
-    build_valid_tls_clienthello, eval_bee_guard, eval_c7_declassifier, verify_candidate,
-    verify_wasm_bytecode, VerificationCandidate, VerifyConfig, DEFAULT_VERIFY_SEED,
+    build_valid_tls_clienthello, check_ir_vs_wasm_equivalence, eval_bee_guard,
+    eval_c7_declassifier, generate_pov_corpus, verify_candidate, verify_wasm_bytecode, CorpusKind,
+    DualLineageCase, VerificationCandidate, VerifyConfig, DEFAULT_VERIFY_SEED,
 };
 use intentseal_verify::{ActionType, VerifyOptions};
 use owo_colors::OwoColorize as _;
@@ -28,7 +29,7 @@ use serde::Serialize;
 
 use crate::templates::{
     load_reference_fixture, DEMO_DECLASSIFIER_SPEC, DEMO_RECURSION_PROBE_SPEC, DEMO_TLS_SPEC,
-    DEMO_UNSAFE_SPEC,
+    DEMO_UNSAFE_SPEC, TEMPLATE_MCU_HTTPD_CSN,
 };
 
 /// Deterministic demo timestamp (`2026-12-27T21:00:00Z`, after `2026-12-18` disclosure).
@@ -160,6 +161,45 @@ pub struct DemoDeclassifierStage {
     pub prompt_injection_deny_code: u16,
 }
 
+/// Stage D report: Embedded MCU WiFi HTTP Guard (`<= 4 KiB` Wasm MVP, `0` WASI imports)
+/// live differential fuzzing (Direct IR Abstract Interpreter vs `wasmi` Wasm MVP) &
+/// HTTP request-smuggling / trailing-byte rejection.
+#[derive(Debug, Serialize)]
+pub struct DemoDifferentialSmugglingStage {
+    /// Built-in template demonstrated (`"mcu-httpd"`).
+    pub template: &'static str,
+    /// Compiled spec identifier.
+    pub spec_id: String,
+    /// Compiled primary Wasm MVP size in bytes (`<= 4,096` bytes for Tier 0 MCU budget).
+    pub wasm_bytes: usize,
+    /// Hard Tier 0 MCU Wasm byte ceiling (`4,096`).
+    pub mcu_wasm_ceiling_bytes: usize,
+    /// WASI/host import count (strictly `0`).
+    pub wasi_import_count: usize,
+    /// Maximum linear memory pages (`1` = `64 KiB`, zero heap).
+    pub max_memory_pages: u32,
+    /// Total live differential fuzzing cases compared across Direct IR vs Primary Wasm vs Secondary Wasm.
+    pub differential_cases_tested: usize,
+    /// Cross-representation divergences observed (strictly `0`).
+    pub differential_divergences: usize,
+    /// Benign MCU status request allowed (`true`).
+    pub benign_request_allowed: bool,
+    /// Benign request `wasmi` fuel consumed.
+    pub benign_request_fuel: u64,
+    /// `CL.TE` HTTP request smuggling payload rejected fail-closed (`true`).
+    pub cl_te_smuggling_rejected: bool,
+    /// Deny code returned on `CL.TE` smuggling (`400`).
+    pub cl_te_smuggling_deny_code: u16,
+    /// Trailing-byte pipelined HTTP smuggling payload rejected fail-closed (`true`).
+    pub trailing_bytes_smuggling_rejected: bool,
+    /// Deny code returned on trailing-byte smuggling (`400`).
+    pub trailing_bytes_deny_code: u16,
+    /// Path traversal payload rejected fail-closed (`true`).
+    pub path_traversal_rejected: bool,
+    /// Deny code returned on path traversal (`403`).
+    pub path_traversal_deny_code: u16,
+}
+
 /// Top-level JSON report emitted by `caisson demo --json` (`caisson.demo.report/v1`).
 #[derive(Debug, Serialize)]
 pub struct DemoReport {
@@ -177,6 +217,8 @@ pub struct DemoReport {
     pub stage_b_bee_shield: DemoBeeShieldStage,
     /// Stage C: `mcp-github-issue-declassifier` C7 zero-import Wasm declassifier.
     pub stage_c_c7_declassifier: DemoDeclassifierStage,
+    /// Stage D: Live IR-vs-Wasm differential fuzzing & malicious HTTP smuggling rejection inside `<= 4 KiB` Wasm MVP.
+    pub stage_d_live_differential_smuggling: DemoDifferentialSmugglingStage,
 }
 
 /// Runs `caisson demo`.
@@ -246,7 +288,7 @@ pub fn run(json: bool) -> Result<()> {
         pov_mutants: 100,
         benign_samples: 10_000,
         seed: DEFAULT_VERIFY_SEED,
-        commit_sha: "caisson-v0.1.0-demo".to_owned(),
+        commit_sha: format!("caisson-v{}-demo", env!("CARGO_PKG_VERSION")),
         created_at_unix: DEMO_NOW_UNIX,
         ..VerifyConfig::default()
     };
@@ -257,7 +299,7 @@ pub fn run(json: bool) -> Result<()> {
         primary_wasm: &tls_compiled.primary_wasm,
         secondary_wasm: &tls_compiled.secondary_wasm,
         facts_report: &tls_facts,
-        dual_lineage_mode: DualLineageMode::NativeDualEmitter,
+        dual_lineage_mode: DualLineageMode::NativeIrAndWasm,
         boresight_seed: None,
         benign_cohort: None,
     };
@@ -429,7 +471,7 @@ pub fn run(json: bool) -> Result<()> {
         primary_wasm: &c7_compiled.primary_wasm,
         secondary_wasm: &c7_compiled.secondary_wasm,
         facts_report: &c7_facts,
-        dual_lineage_mode: DualLineageMode::NativeDualEmitter,
+        dual_lineage_mode: DualLineageMode::NativeIrAndWasm,
         boresight_seed: None,
         benign_cohort: None,
     };
@@ -582,6 +624,137 @@ pub fn run(json: bool) -> Result<()> {
         prompt_injection_deny_code: hostile_c7.status_code,
     };
 
+    // -----------------------------------------------------------------------
+    // Stage D: Live Differential Fuzzing & Malicious Smuggling Rejection inside
+    //          Tier-0 Embedded MCU WiFi HTTP Guard (`<= 4 KiB` Wasm MVP, 0 imports)
+    // -----------------------------------------------------------------------
+    let mcu_compiled = compile_source(TEMPLATE_MCU_HTTPD_CSN, "builtin://templates/mcu-httpd.csn")
+        .context("demo failed compiling embedded mcu-httpd guard")?;
+    let mcu_facts = certify_facts_report(&mcu_compiled.facts_report, None);
+    require_certified_facts(&mcu_facts, None)?;
+    let mcu_gate = verify_wasm_bytecode(
+        &mcu_compiled.primary_wasm,
+        GuardKind::BeeShieldEnvoyWasm,
+        &mcu_compiled.spec.bounds,
+    )?;
+    const MCU_WASM_CEILING: usize = 4096;
+    if mcu_compiled.primary_wasm.len() > MCU_WASM_CEILING {
+        bail!(
+            "demo mcu-httpd Wasm exceeded 4 KiB Tier 0 ceiling ({} > {MCU_WASM_CEILING})",
+            mcu_compiled.primary_wasm.len()
+        );
+    }
+    if mcu_gate.import_count != 0 {
+        bail!(
+            "demo mcu-httpd Wasm had {} WASI/host imports (must be 0)",
+            mcu_gate.import_count
+        );
+    }
+
+    let benign_mcu_req =
+        b"GET /api/v1/status HTTP/1.1\r\nHost: mcu-node-01.local\r\nContent-Length: 0\r\n\r\n";
+    let cl_te_smuggle = b"POST /api/v1/ota HTTP/1.1\r\nHost: mcu-node-01.local\r\nContent-Length: 4\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n";
+    let trailing_smuggle = b"GET /api/v1/status HTTP/1.1\r\nHost: mcu-node-01.local\r\n\r\nPOST /admin/reboot HTTP/1.1\r\nHost: mcu-node-01.local\r\n\r\n";
+    let traversal_probe = b"GET /../../etc/shadow HTTP/1.1\r\nHost: mcu-node-01.local\r\n\r\n";
+
+    let mut diff_cases: Vec<DualLineageCase> = Vec::with_capacity(96);
+    diff_cases.push(DualLineageCase {
+        case_id: "mcu-benign-status".to_owned(),
+        corpus: CorpusKind::Benign,
+        input: benign_mcu_req.to_vec(),
+    });
+    diff_cases.push(DualLineageCase {
+        case_id: "mcu-smuggle-cl-te".to_owned(),
+        corpus: CorpusKind::Adversarial,
+        input: cl_te_smuggle.to_vec(),
+    });
+    diff_cases.push(DualLineageCase {
+        case_id: "mcu-smuggle-trailing-pipeline".to_owned(),
+        corpus: CorpusKind::Adversarial,
+        input: trailing_smuggle.to_vec(),
+    });
+    diff_cases.push(DualLineageCase {
+        case_id: "mcu-path-traversal".to_owned(),
+        corpus: CorpusKind::Adversarial,
+        input: traversal_probe.to_vec(),
+    });
+    for mutant in generate_pov_corpus(&mcu_compiled.spec, 80, DEFAULT_VERIFY_SEED, None)
+        .context("demo failed generating PoV corpus for mcu-httpd")?
+    {
+        diff_cases.push(DualLineageCase {
+            case_id: mutant.id,
+            corpus: CorpusKind::Pov,
+            input: mutant.payload,
+        });
+    }
+
+    let diff_report = check_ir_vs_wasm_equivalence(
+        &mcu_compiled.spec,
+        &mcu_compiled.primary_wasm,
+        &mcu_compiled.secondary_wasm,
+        &diff_cases,
+    )
+    .context("demo live IR-vs-Wasm differential fuzzing failed on mcu-httpd")?;
+    if !diff_report.zero_bit_divergence {
+        bail!(
+            "demo IR-vs-Wasm differential fuzzing found {} divergence(s)",
+            diff_report.divergences.len()
+        );
+    }
+
+    let mcu_benign_eval = eval_bee_guard(
+        &mcu_compiled.primary_wasm,
+        benign_mcu_req,
+        mcu_compiled.spec.bounds.max_fuel,
+    )?;
+    let mcu_cl_te_eval = eval_bee_guard(
+        &mcu_compiled.primary_wasm,
+        cl_te_smuggle,
+        mcu_compiled.spec.bounds.max_fuel,
+    )?;
+    let mcu_trailing_eval = eval_bee_guard(
+        &mcu_compiled.primary_wasm,
+        trailing_smuggle,
+        mcu_compiled.spec.bounds.max_fuel,
+    )?;
+    let mcu_traversal_eval = eval_bee_guard(
+        &mcu_compiled.primary_wasm,
+        traversal_probe,
+        mcu_compiled.spec.bounds.max_fuel,
+    )?;
+    if !mcu_benign_eval.allowed
+        || mcu_cl_te_eval.allowed
+        || mcu_trailing_eval.allowed
+        || mcu_traversal_eval.allowed
+    {
+        bail!(
+            "demo mcu-httpd smuggling assertion failed (benign={}, cl_te={}, trailing={}, traversal={})",
+            mcu_benign_eval.allowed,
+            mcu_cl_te_eval.allowed,
+            mcu_trailing_eval.allowed,
+            mcu_traversal_eval.allowed
+        );
+    }
+
+    let stage_d = DemoDifferentialSmugglingStage {
+        template: "mcu-httpd",
+        spec_id: mcu_compiled.spec.spec_id,
+        wasm_bytes: mcu_compiled.primary_wasm.len(),
+        mcu_wasm_ceiling_bytes: MCU_WASM_CEILING,
+        wasi_import_count: mcu_gate.import_count,
+        max_memory_pages: mcu_gate.max_memory_pages,
+        differential_cases_tested: diff_report.total_cases,
+        differential_divergences: diff_report.divergences.len(),
+        benign_request_allowed: mcu_benign_eval.allowed,
+        benign_request_fuel: mcu_benign_eval.fuel_consumed,
+        cl_te_smuggling_rejected: !mcu_cl_te_eval.allowed,
+        cl_te_smuggling_deny_code: mcu_cl_te_eval.status_code,
+        trailing_bytes_smuggling_rejected: !mcu_trailing_eval.allowed,
+        trailing_bytes_deny_code: mcu_trailing_eval.status_code,
+        path_traversal_rejected: !mcu_traversal_eval.allowed,
+        path_traversal_deny_code: mcu_traversal_eval.status_code,
+    };
+
     let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
     let report = DemoReport {
         schema: "caisson.demo.report/v1",
@@ -591,6 +764,7 @@ pub fn run(json: bool) -> Result<()> {
         stage_a_unsafe_rejected: stage_a,
         stage_b_bee_shield: stage_b,
         stage_c_c7_declassifier: stage_c,
+        stage_d_live_differential_smuggling: stage_d,
     };
 
     if json {
@@ -628,6 +802,19 @@ pub fn run(json: bool) -> Result<()> {
             report.stage_c_c7_declassifier.wasm_bytes,
             report.stage_c_c7_declassifier.benign_reemitted_jcs,
             report.stage_c_c7_declassifier.prompt_injection_deny_code
+        );
+        println!(
+            "  Stage D (MCU Live Diff):     {} `{}` ({}B <= {}B Wasm, {} imports, {} IR-vs-Wasm cases / {} divergences, CL.TE -> DENY {}, trailing -> DENY {}, traversal -> DENY {})",
+            "ZERO-DIVERGENCE".green().bold(),
+            report.stage_d_live_differential_smuggling.spec_id.cyan(),
+            report.stage_d_live_differential_smuggling.wasm_bytes,
+            report.stage_d_live_differential_smuggling.mcu_wasm_ceiling_bytes,
+            report.stage_d_live_differential_smuggling.wasi_import_count,
+            report.stage_d_live_differential_smuggling.differential_cases_tested,
+            report.stage_d_live_differential_smuggling.differential_divergences,
+            report.stage_d_live_differential_smuggling.cl_te_smuggling_deny_code,
+            report.stage_d_live_differential_smuggling.trailing_bytes_deny_code,
+            report.stage_d_live_differential_smuggling.path_traversal_deny_code
         );
     }
 

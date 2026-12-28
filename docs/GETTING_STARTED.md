@@ -39,25 +39,28 @@ Inspect OS/architecture, Linux `unshare` namespace availability, pinned `ftlc-ca
 ./target/release/caisson doctor --json
 ```
 
-### Step 1 -- Run the Live End-to-End Foundry Demo (`caisson demo`)
+### Step 1 -- Run the Live 4-Stage End-to-End Foundry Demo (`caisson demo`)
 Exercises the full split-plane lifecycle offline:
-1. Rejects `examples/unsafe_rejected/malicious_pointer_and_load.csn` with `CAISSON-DSL-001..008` SARIF diagnostics.
-2. Compiles, verifies (`wasmparser`, `wasmi`, 0-bit dual-lineage, `8/8` vacuity, `100` PoV mutants, `10,000` benign samples, `<= 2.2x` linearity), FROST 2-of-3 signs, and offline-verifies the `CVE-2026-41022` TLS ClientHello `.bee` `EnvoyWasm` shield.
-3. Compiles, verifies, pins into `BuildTrustBundle/v1` DSSE, and executes the `mcp-github-issue-declassifier` C7 zero-import Wasm declassifier (proving strict parse-and-re-emit JCS and fail-CLOSED prompt-injection rejection).
+1. **Stage A:** Rejects `examples/unsafe_rejected/malicious_pointer_and_load.csn` with `CAISSON-DSL-001..008` SARIF diagnostics.
+2. **Stage B:** Compiles, verifies (`wasmparser`, `wasmi`, genuine IR-vs-Wasm 0-bit dual-lineage, `8/8` vacuity, `100` PoV mutants, `10,000` benign samples, `<= 2.2x` linearity), FROST 2-of-3 signs, and offline-verifies the `CVE-2026-41022` TLS ClientHello `.bee` `EnvoyWasm` shield.
+3. **Stage C:** Compiles, verifies, pins into `BuildTrustBundle/v1` DSSE, and executes the `mcp-github-issue-declassifier` C7 zero-import Wasm declassifier (proving strict parse-and-re-emit JCS and fail-CLOSED prompt-injection rejection).
+4. **Stage D:** Compiles and differentially fuzzes the Tier-0 `mcu-httpd` shield (`3,550 B <= 4 KiB` Wasm MVP, `1` memory page, `0` WASI imports, `84` IR-vs-Wasm cases with `0` divergences), rejecting CL.TE smuggling (`400`), trailing smuggled bytes (`400`), and path traversal (`403`).
 
 ```bash
 ./target/release/caisson demo
 ```
 
-### Step 2 -- Compile & Audit a LangSec Guard Spec (`caisson compile` & `caisson verify`)
-Inspect both clean and deliberately malicious fixtures:
+### Step 2 -- Scaffold a Protocol Shield, Compile, Verify & Emit HTML+SVG Report
+Scaffold from the 8-template built-in library (`http1-guard`, `jsonrpc-mcp`, `mcu-httpd`, `mqtt`, `dns`, `tls-sni`, `modbus`, `c7-declassifier`) and run full verification with a standalone zero-JS Dark/Light HTML+SVG report:
 
 ```bash
-# Clean CVE-2026-41022 TLS ClientHello guard
-./target/release/caisson compile examples/guards/cve_2026_41022_tls_clienthello.csn --out-dir /tmp/tls-out
-./target/release/caisson verify examples/guards/cve_2026_41022_tls_clienthello.csn --sarif /tmp/tls-verify.sarif
+./target/release/caisson init /tmp/mcu-shield --template mcu-httpd
+./target/release/caisson compile /tmp/mcu-shield/mcu-httpd.csn --out-dir /tmp/mcu-out
+./target/release/caisson verify /tmp/mcu-shield/mcu-httpd.csn \
+  --sarif /tmp/mcu-verify.sarif \
+  --html /tmp/mcu-verify-report.html
 
-# Deliberately unsafe fixture (fails closed with non-zero exit + SARIF diagnostics)
+# Deliberately unsafe fixture (fails closed with file:line:col caret + SARIF diagnostics)
 ./target/release/caisson compile examples/unsafe_rejected/malicious_pointer_and_load.csn --out-dir /tmp/bad-out
 ```
 
@@ -165,7 +168,9 @@ docker run --rm --read-only --network=none caisson:local demo --json
     --out /tmp/build-trust-bundle.dsse.json
   ```
   `CAPLOCK v0.4.0` verifies `X-Caplock-Declassifier-Digest` in constant time against `caplock_handoff.pinned_mcp_manifests["caisson://declassifier/<id>"]` and fails CLOSED (`403 MANIFEST_DRIFT` + `ContainmentTrigger/v1`) on any drift.
-- **Hardening & Starter Guard Generation (`🧱 SHEARWALL v0.1.0`):**
-  Synthesize starter `caisson-guard.csn` specifications directly from Tier 0 MCU / Tier 4 AI-host snapshots with `shearwall export --format suite`, then compile, verify, and FROST-sign them in `CAISSON`.
+- **Hardening & Starter Guard Generation (`🧱 SHEARWALL v0.2.0`):**
+  Synthesize starter `caisson-guard.csn` and `caisson-declassifier.csn` specifications directly from Tier 0 MCU / Tier 4 AI-host snapshots with `shearwall export --format suite`, then compile, verify, and FROST-sign them natively in `CAISSON v0.2.0` (`caisson forge-bee ... --cve-id ... --disclosure-date ... --target-purl ...` with `RC=0`).
+- **Native Zero-Dep MCP Server (`caisson mcp`):**
+  Wire `./target/release/caisson mcp --workspace-root <DIR>` into Claude Desktop, Cursor, VS Code, or Antigravity to expose all 7 sandboxed LangSec tools (`compile_csn`, `verify_wasm_shield`, `fuzz_differential`, `forge_bee`, `forge_declassifier`, `list_templates`, `inspect_ftlc_invariants`) and `caisson://` resources over stdio JSON-RPC 2.0.
 - **Offline Enrichment & Untrusted PoV Seeding (`🎯 BORESIGHT v0.6.0` & `💀 METAMORPH v3.2.0`):**
   Enrich CAISSON `SARIF 2.1.0` or `CycloneDX 1.6` outputs offline with `boresight enrich /tmp/verify.sarif --fail-on kev`, and optionally feed `BoresightPovSeedV1` (`xonoxitron.caisson.pov-seed.v1`) payloads as untrusted PoV test seeds (strictly gated by `NO_AI_AUTHORED_SPECS` + human `IntentSeal/v1` quorum).

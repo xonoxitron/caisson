@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.86"
 license = "Apache-2.0"
@@ -23,12 +23,12 @@ categories = ["development-tools", "cryptography", "wasm"]
 
 [workspace.dependencies]
 # Internal workspace crates
-intentseal-verify = { path = "crates/intentseal-verify", version = "0.1.1", default-features = false }
-caisson-protocol = { path = "crates/caisson-protocol", version = "0.1.1" }
-caisson-dsl = { path = "crates/caisson-dsl", version = "0.1.1" }
-caisson-jail = { path = "crates/caisson-jail", version = "0.1.1" }
-caisson-verify = { path = "crates/caisson-verify", version = "0.1.1" }
-caisson-sign = { path = "crates/caisson-sign", version = "0.1.1" }
+intentseal-verify = { path = "crates/intentseal-verify", version = "0.2.0", default-features = false }
+caisson-protocol = { path = "crates/caisson-protocol", version = "0.2.0" }
+caisson-dsl = { path = "crates/caisson-dsl", version = "0.2.0" }
+caisson-jail = { path = "crates/caisson-jail", version = "0.2.0" }
+caisson-verify = { path = "crates/caisson-verify", version = "0.2.0" }
+caisson-sign = { path = "crates/caisson-sign", version = "0.2.0" }
 
 # Core Serialization & RFC 8785 JCS (no_std + alloc compatible by default)
 serde = { version = "1.0", default-features = false, features = ["derive", "alloc"] }

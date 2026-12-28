@@ -1,6 +1,6 @@
 //! # `caisson-verify`
 //!
-//! Plane-B Dual-Lineage & Formal Verifier for `CAISSON v0.1.1`:
+//! Plane-B Dual-Lineage & Formal Verifier for `CAISSON v0.2.0`:
 //! - [`wasm_gate`]: Pure-Rust `wasmparser` pure-MVP & import-allowlist bytecode gate
 //!   (`CAISSON-WASM-001`..`CAISSON-WASM-005`)
 //! - [`runtime`]: Stateless fuel-metered deterministic pure-Rust `wasmi` executor
@@ -44,8 +44,8 @@ pub use crate::cohort::{
     generate_benign_cohort, replay_benign_cohort, CohortReplayReport, RULE_VERIFY_BENIGN_DIVERGENCE,
 };
 pub use crate::dual_lineage::{
-    check_dual_lineage_equivalence, CorpusKind, DualLineageCase, DualLineageDivergenceDetail,
-    DualLineageReport, RULE_VERIFY_DUAL_LINEAGE,
+    check_dual_lineage_equivalence, check_ir_vs_wasm_equivalence, CorpusKind, DualLineageCase,
+    DualLineageDivergenceDetail, DualLineageReport, RULE_VERIFY_DUAL_LINEAGE,
 };
 pub use crate::linearity::{
     build_adversarial_scaling_probe, check_adversarial_linearity, LinearityPoint, LinearityReport,
@@ -463,14 +463,23 @@ pub fn verify_candidate(
         });
     }
 
-    let dual_lineage = check_dual_lineage_equivalence(
-        candidate.primary_wasm,
-        candidate.secondary_wasm,
-        candidate.spec.kind,
-        &candidate.spec.bounds,
-        candidate.spec.output_schema.as_ref(),
-        &dl_cases,
-    )?;
+    let dual_lineage = if candidate.dual_lineage_mode == DualLineageMode::NativeIrAndWasm {
+        check_ir_vs_wasm_equivalence(
+            candidate.spec,
+            candidate.primary_wasm,
+            candidate.secondary_wasm,
+            &dl_cases,
+        )?
+    } else {
+        check_dual_lineage_equivalence(
+            candidate.primary_wasm,
+            candidate.secondary_wasm,
+            candidate.spec.kind,
+            &candidate.spec.bounds,
+            candidate.spec.output_schema.as_ref(),
+            &dl_cases,
+        )?
+    };
     if !dual_lineage.zero_bit_divergence {
         all_sarif_results.extend(dual_lineage.sarif_results.clone());
         let first_id = dual_lineage

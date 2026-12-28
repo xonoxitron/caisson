@@ -1,9 +1,9 @@
-//! Implementation of `caisson verify <target> [--mutants 120] [--cohort 10000] [--boresight-seed] [--sarif] [--json]`.
+//! Implementation of `caisson verify <target> [--mutants 120] [--cohort 10000] [--boresight-seed] [--sarif] [--html] [--json]`.
 
 use std::path::Path;
 
 use anyhow::{bail, Context as _, Result};
-use caisson_dsl::compile_source_with_sarif;
+use caisson_dsl::{compile_source_with_sarif, format_diagnostic_snippet};
 use caisson_protocol::{
     blake3_digest, certify_facts_report, facts_violations_to_sarif, require_certified_facts,
     BoresightPovSeedV1, CaissonProofReceiptV1, DualLineageMode, GuardKind, ResourceBounds,
@@ -16,8 +16,9 @@ use caisson_verify::{
 use owo_colors::OwoColorize as _;
 use serde::Serialize;
 
+use crate::html_report::{render_full_verification_html, render_wasm_only_html};
 use crate::io::{
-    current_unix_secs, read_bytes_safe, read_string_safe, write_json_pretty_safe,
+    current_unix_secs, read_bytes_safe, read_string_safe, write_bytes_safe, write_json_pretty_safe,
     MAX_ARTIFACT_READ_BYTES, MAX_SPEC_READ_BYTES,
 };
 use crate::SilentExitError;
@@ -57,6 +58,9 @@ pub struct VerifyReport {
     /// Optional path where OASIS SARIF 2.1.0 output was written.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sarif_path: Option<String>,
+    /// Optional path where standalone zero-JS Dark/Light HTML+SVG report was written.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub html_path: Option<String>,
     /// Number of SARIF findings emitted.
     pub sarif_findings_count: usize,
     /// Optional rejection diagnostic message.
@@ -76,6 +80,8 @@ pub struct VerifyArgs<'a> {
     pub boresight_seed: Option<&'a Path>,
     /// Optional SARIF 2.1.0 output file path.
     pub sarif_out: Option<&'a Path>,
+    /// Optional standalone zero-JS Dark/Light HTML+SVG report output file path.
+    pub html_out: Option<&'a Path>,
     /// Deterministic RNG seed.
     pub seed: u64,
     /// Optional explicit guard kind override for standalone `.wasm` targets.
@@ -145,6 +151,15 @@ pub fn run(args: VerifyArgs<'_>, json: bool) -> Result<()> {
                 write_json_pretty_safe(sarif_path, &dialect_sarif, "SARIF report")?;
             }
             let findings_count: usize = dialect_sarif.runs.iter().map(|r| r.results.len()).sum();
+            let (diag_rule, diag_line, diag_col, diag_msg) = err.diagnostic_parts();
+            let snippet = format_diagnostic_snippet(
+                &source_label,
+                &source,
+                diag_line,
+                diag_col,
+                diag_rule,
+                &diag_msg,
+            );
             let report = VerifyReport {
                 schema: "caisson.verify.report/v1",
                 status: "rejected",
@@ -158,6 +173,7 @@ pub fn run(args: VerifyArgs<'_>, json: bool) -> Result<()> {
                 formal_certificate_digest: None,
                 proof_lock_digest: None,
                 sarif_path: args.sarif_out.map(|p| p.display().to_string()),
+                html_path: None,
                 sarif_findings_count: findings_count,
                 error: Some(err.to_string()),
             };
@@ -165,7 +181,13 @@ pub fn run(args: VerifyArgs<'_>, json: bool) -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&report)?);
                 return Err(SilentExitError(err.to_string()).into());
             }
-            return Err(err).context("safe-dialect / DSL compilation rejected target");
+            eprintln!(
+                "{} Verification rejected `{}` during LangSec compilation",
+                "[REJECTED]".red().bold(),
+                report.target
+            );
+            eprint!("{snippet}");
+            return Err(SilentExitError(err.to_string()).into());
         }
     };
 
@@ -202,7 +224,7 @@ pub fn run(args: VerifyArgs<'_>, json: bool) -> Result<()> {
         primary_wasm: &compiled.primary_wasm,
         secondary_wasm: &compiled.secondary_wasm,
         facts_report: &certified_facts,
-        dual_lineage_mode: DualLineageMode::NativeDualEmitter,
+        dual_lineage_mode: DualLineageMode::NativeIrAndWasm,
         boresight_seed: boresight_seed.as_ref(),
         benign_cohort: None,
     };
@@ -230,6 +252,7 @@ pub fn run(args: VerifyArgs<'_>, json: bool) -> Result<()> {
                 formal_certificate_digest: None,
                 proof_lock_digest: None,
                 sarif_path: args.sarif_out.map(|p| p.display().to_string()),
+                html_path: None,
                 sarif_findings_count: findings_count,
                 error: Some(err.to_string()),
             };
@@ -249,6 +272,17 @@ pub fn run(args: VerifyArgs<'_>, json: bool) -> Result<()> {
     let lock_digest = bundle.proof_lock.compute_digest()?;
     let findings_count: usize = bundle.sarif.runs.iter().map(|r| r.results.len()).sum();
 
+    if let Some(html_path) = args.html_out {
+        let html = render_full_verification_html(
+            &source_label,
+            &bundle,
+            &cert_digest,
+            &lock_digest,
+            certified_facts.max_call_stack_bytes,
+        );
+        write_bytes_safe(html_path, html.as_bytes(), "HTML verification report")?;
+    }
+
     let report = VerifyReport {
         schema: "caisson.verify.report/v1",
         status: "verified",
@@ -262,6 +296,7 @@ pub fn run(args: VerifyArgs<'_>, json: bool) -> Result<()> {
         formal_certificate_digest: Some(cert_digest),
         proof_lock_digest: Some(lock_digest),
         sarif_path: args.sarif_out.map(|p| p.display().to_string()),
+        html_path: args.html_out.map(|p| p.display().to_string()),
         sarif_findings_count: findings_count,
         error: None,
     };
@@ -301,6 +336,9 @@ pub fn run(args: VerifyArgs<'_>, json: bool) -> Result<()> {
         if let Some(ref sp) = report.sarif_path {
             println!("  SARIF written:  {}", sp.cyan());
         }
+        if let Some(ref hp) = report.html_path {
+            println!("  HTML written:   {}", hp.cyan());
+        }
     }
 
     Ok(())
@@ -314,6 +352,13 @@ fn run_wasm_only(args: VerifyArgs<'_>, wasm_bytes: &[u8], json: bool) -> Result<
 
     if let Some(sarif_path) = args.sarif_out {
         write_json_pretty_safe(sarif_path, &gate.sarif, "SARIF report")?;
+    }
+
+    let target_label = args.target.display().to_string();
+    let wasm_blake3 = blake3_digest(wasm_bytes);
+    if let Some(html_path) = args.html_out {
+        let html = render_wasm_only_html(&target_label, &wasm_blake3, &gate);
+        write_bytes_safe(html_path, html.as_bytes(), "HTML verification report")?;
     }
 
     let findings_count = gate.findings.len();
@@ -334,15 +379,16 @@ fn run_wasm_only(args: VerifyArgs<'_>, wasm_bytes: &[u8], json: bool) -> Result<
         schema: "caisson.verify.report/v1",
         status: if passed { "verified" } else { "rejected" },
         mode: "wasm_bytecode_gate",
-        target: args.target.display().to_string(),
+        target: target_label,
         spec_id: None,
         guard_kind: Some(kind),
-        wasm_blake3: Some(blake3_digest(wasm_bytes)),
+        wasm_blake3: Some(wasm_blake3),
         wasm_gate: Some(gate),
         proof_receipt: None,
         formal_certificate_digest: None,
         proof_lock_digest: None,
         sarif_path: args.sarif_out.map(|p| p.display().to_string()),
+        html_path: args.html_out.map(|p| p.display().to_string()),
         sarif_findings_count: findings_count,
         error: error_msg.clone(),
     };
@@ -356,6 +402,9 @@ fn run_wasm_only(args: VerifyArgs<'_>, wasm_bytes: &[u8], json: bool) -> Result<
             report.target.cyan(),
             kind
         );
+        if let Some(ref hp) = report.html_path {
+            println!("  HTML written:   {}", hp.cyan());
+        }
     } else {
         eprintln!(
             "{} Static Wasm MVP gate REJECTED `{}` ({} finding(s))",
