@@ -10,7 +10,7 @@ This guide codifies the visual identity, Dark/Light WCAG-verified color system, 
 - **Primary Tagline**: *Compiler-verified Wasm MVP guards & C7 declassifiers.*
 - **Category Statement**: An **out-of-band, split-plane dual-lineage LangSec foundry** separating untrusted Plane-A compiler compute (ephemerally jailed SHA-256-pinned `ftlc-caisson` fusing exclusively 4 audited first-party `FTLC_PLUGIN`s + Clang-WASI / native pure-Rust dual emitters) from a **100% `#![forbid(unsafe_code)]`, zero-runtime-LLM Pure-Rust Plane-B verification & airgapped signing TCB** (`--facts` static certifier, `wasmparser` pure-MVP gate, stateless fuel-metered `wasmi`, 0-bit dual-lineage parity, `8/8` vacuity killer, `60..=200` PoV mutator, `>= 10,000` benign cohort replay, `<= 2.20x` linearity proof, and `#![no_std]` RFC 9591 FROST 2-of-3 `IntentSeal/v1` quorum), forging signed **`BULKHEAD` `EnvoyWasm` `.bee` post-disclosure CVE shields** and signed **`CAPLOCK` C7 zero-import WASI declassifiers**.
 - **Architectural Metaphor**: A *caisson* is a pressurized, watertight structural chamber sunk into hostile underwater terrain so engineers can build permanent foundations in a dry, verified workspace. **CAISSON** applies the exact same engineering discipline to software boundaries: hostile network/MCP bytes and untrusted C++/Wasm compilers stay sealed inside an unprivileged, zero-key pressure chamber (**Plane A**), while only mathematically bounded, zero-import, dual-lineage-verified WebAssembly MVP transducers pass through the cryptographic airlock (**Plane B**) into production.
-- **Sibling Lineage in the `xonoxitron` Suite**: Harmonizes directly with Matteo Pisani's (`@xonoxitron`) flagship precision-instrument aesthetic (`boresight`, `asmie`, `metamorph`, `ironforge`, `caplock`, `bulkhead`): crisp obsidian/porcelain architectural grids, `1px` structural hairlines, tabular monospace telemetry, and zero external font fetches, anchored by CAISSON's distinctive **Copper-Brick (`#E05A2B`) + LangSec Wasm Cyan (`#22D3EE`) + Certified Emerald (`#10B981`)** pressurized-foundry triad.
+- **Sibling Lineage in the `xonoxitron` Suite**: Harmonizes directly with Matteo Pisani's (`@xonoxitron`) flagship precision-instrument aesthetic across the 9-pillar suite (`asmie`, `boresight`, `metamorph`, `bounty-report-studio`, `ironforge`, `caisson`, `caplock`, `bulkhead`, `shearwall`): crisp obsidian/porcelain architectural grids, `1px` structural hairlines, tabular monospace telemetry, and zero external font fetches, anchored by CAISSON's distinctive **Copper-Brick (`#E05A2B`) + LangSec Wasm Cyan (`#22D3EE`) + Certified Emerald (`#10B981`)** pressurized-foundry triad and canonical **`🏗️`** emblem.
 - **Editorial Voice & Punctuation Standard**:
   - **Empirical & Formal-Methods Direct**: Lead with machine-checked invariants (`0` syscalls, `0` heap, `<= 16 KiB` static stack, `<= 1 MiB` memory, `<= 64 KiB` binary, `<= 50,000` fuel), measured microsecond latencies (`6.55 us` p50 `wasmi`), and cryptographic guarantees (`RFC 9591 FROST 2-of-3`, `RFC 8785 JCS`, `BLAKE3`, `Ed25519 verify_strict`). Zero AI hype.
   - **Punctuation Standard**: Use crisp technical punctuation (`·`, `:`, `->`, `<=`, `|`, `-`) and enforce **zero `U+2014` em-dashes** across all SVG assets, docs, metadata, and release notes.
@@ -104,10 +104,10 @@ All 8 vector assets are committed as **regular files** (zero symlinks), XML-vali
 
 ## 5. GitHub Repository Metadata & 20 High-Intent SEO Topics
 
-### Official GitHub Description (`247` characters, `<= 350` max)
+### Official GitHub Description (`248` characters, `<= 350` max)
 
 ```text
-🧱 Split-plane dual-lineage Rust + jailed FTLC/Clang-WASI LangSec foundry: wasmparser + fuel-metered wasmi, 200-mutant PoV & FROST 2-of-3 IntentSeal signing Envoy Proxy-Wasm .bee CVE shields & zero-import C7 AI agent declassifiers (0 runtime LLMs).
+🏗️ Split-plane dual-lineage Rust + jailed FTLC/Clang-WASI LangSec foundry: wasmparser + fuel-metered wasmi, 200-mutant PoV & FROST 2-of-3 IntentSeal signing Envoy Proxy-Wasm .bee CVE shields & zero-import C7 AI agent declassifiers (0 runtime LLMs).
 ```
 
 ### Exact 20 GitHub Topics & Strategic Rationale
@@ -139,7 +139,7 @@ All 8 vector assets are committed as **regular files** (zero symlinks), XML-vali
 
 ```bash
 gh repo edit xonoxitron/caisson \
-  --description "🧱 Split-plane dual-lineage Rust + jailed FTLC/Clang-WASI LangSec foundry: wasmparser + fuel-metered wasmi, 200-mutant PoV & FROST 2-of-3 IntentSeal signing Envoy Proxy-Wasm .bee CVE shields & zero-import C7 AI agent declassifiers (0 runtime LLMs)." \
+  --description "🏗️ Split-plane dual-lineage Rust + jailed FTLC/Clang-WASI LangSec foundry: wasmparser + fuel-metered wasmi, 200-mutant PoV & FROST 2-of-3 IntentSeal signing Envoy Proxy-Wasm .bee CVE shields & zero-import C7 AI agent declassifiers (0 runtime LLMs)." \
   --add-topic langsec --add-topic webassembly --add-topic wasi \
   --add-topic proxy-wasm --add-topic envoy-wasm --add-topic rust \
   --add-topic cybersecurity --add-topic ai-security --add-topic prompt-injection \
@@ -170,17 +170,21 @@ gh repo edit xonoxitron/caisson \
 
 ---
 
-## 7. Cross-Repo `xonoxitron` Suite Visual Harmony
+## 7. Cross-Repo `xonoxitron` 9-Pillar Suite Visual Harmony
 
-| Pillar | Repo | Accent Signature | Relationship to CAISSON |
-| :-: | :--- | :--- | :--- |
-| **0A** | ⚡ `xonoxitron/asmie` (`v0.4.1`) | Silicon Vermilion `#FF541F` | Bare-metal local AI substrate (outside CAISSON's zero-LLM TCB) |
-| **0B** | 🎯 `xonoxitron/boresight` (`v0.6.0`) | Bore Vermilion `#FF622E` + Emerald `#5EC98B` | Exports untrusted `BoresightPovSeedV1` (`xonoxitron.caisson.pov-seed.v1`) for Plane-B PoV mutation |
-| **0C** | 💀 `xonoxitron/metamorph` (`v3.2.0`) | Ice Cyan `#67B7D1` | Feeds untrusted PoV mutation seeds only (`NO_AI_AUTHORED_SPECS`) |
-| **1** | 🔥 `xonoxitron/ironforge` (`v0.4.0`) | Molten Orange `#FF5722` | Ingests CAISSON `SBM/v1`, `FormalCertificateV1`, `proof.lock`, `CycloneDX 1.6`, and `SARIF 2.1.0` |
-| **2** | 🧱 **`xonoxitron/caisson`** (`v0.1.1`) | **Copper-Brick `#E05A2B` + Wasm Cyan `#22D3EE` + Emerald `#10B981`** | Out-of-band Split-Plane Dual-Lineage LangSec foundry |
-| **3** | 🔐 `xonoxitron/caplock` (`v0.4.0`) | Electric Cyan `#00E5FF` + Violet `#7C4DFF` | Executes CAISSON signed C7 zero-import WASI declassifiers pinned via BLAKE3 in `BuildTrustBundle/v1` |
-| **4** | ⚓ `xonoxitron/bulkhead` (`v0.4.0`) | Naval Amber `#FFB300` + Crimson `#FF3D00` | Admits CAISSON signed `EnvoyWasm` `.bee` shields (`ttl <= 14d`) & exports `EuCraIncidentBundleV1` reproducers |
+| Pillar | Repository | Emoji | Tag / Release | Accent Signature | Relationship to CAISSON |
+| :---: | :--- | :---: | :---: | :--- | :--- |
+| `0A` | [`ASMIE`](https://github.com/xonoxitron/asmie) | `⚡` | `v0.5.0` | Silicon Vermilion `#FF541F` | Bare-metal Assembly/C99 LLM inference engine (2.9 KB MCU to 671B MoE); strictly outside CAISSON's zero-LLM TCB |
+| `0B` | [`BORESIGHT`](https://github.com/xonoxitron/boresight) | `🎯` | `v0.6.0` | Bore Vermilion `#FF622E` + Emerald `#5EC98B` | Offline threat intelligence, int8 vector search & SARIF enricher; exports untrusted `BoresightPovSeedV1` (`xonoxitron.caisson.pov-seed.v1`) |
+| `0C` | [`METAMORPH`](https://github.com/xonoxitron/metamorph) | `💀` | `v3.2.0` | Ice Cyan `#67B7D1` | Autonomous zero-day research & PoV factory; feeds untrusted PoV mutation seeds only (`NO_AI_AUTHORED_SPECS`) |
+| `0D` | [`BOUNTY-REPORT-STUDIO`](https://github.com/xonoxitron/bounty-report-studio) | `🛡️` | `v1.3.0` | Prism Violet `#C260FF` + Emerald `#44F292` | Zero-dep offline Bug Bounty & Vulnerability Disclosure Workbench; ingests CAISSON SARIF 2.1.0 findings |
+| `1` | [`IRONFORGE`](https://github.com/xonoxitron/ironforge) | `🔥` | `v0.4.0` | Molten Orange `#FF5722` | Pre-deploy build, TR39/MCP context.lock, Datalog SBM & ProofLock foundry; ingests CAISSON `SBM/v1`, `FormalCertificateV1`, `proof.lock`, `CycloneDX 1.6` |
+| `2` | [**`CAISSON`**](https://github.com/xonoxitron/caisson) *(this repository)* | `🏗️` | `v0.1.1` | **Copper-Brick `#E05A2B` + Wasm Cyan `#22D3EE` + Emerald `#10B981`** | Watertight LangSec parser & Wasm sandbox foundry (`.bee` & C7 WASI) |
+| `3` | [`CAPLOCK`](https://github.com/xonoxitron/caplock) | `🔐` | `v0.4.0` | Electric Cyan `#00E5FF` + Violet `#7C4DFF` | Cross-OS L7 Biscuit capability proxy, FIDES taint & keyless LLM/MCP broker; enforces CAISSON C7 zero-import WASI declassifiers |
+| `4` | [`BULKHEAD`](https://github.com/xonoxitron/bulkhead) | `⚓` | `v0.4.0` | Naval Amber `#FFB300` + Crimson `#FF3D00` | Linux eBPF CO-RE flight recorder, Dinic min-cut containment & RAM-KEV; admits CAISSON `.bee` shields (`ttl <= 14d`) |
+| `5` | [`SHEARWALL`](https://github.com/xonoxitron/shearwall) | `🧱` | `v0.1.0` | Structural Teal `#2DD4BF` + Emerald `#34D399` | Silicon-to-Supercluster dynamic hardening engine, live probe & global compliance; emits starter `caisson-guard.csn` specs |
+
+> See the [9-Pillar Dream Team Synergy Playbooks](https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md) for 6 copy-paste-ready multi-pillar deployment recipes.
 
 ---
 
