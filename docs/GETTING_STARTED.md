@@ -140,9 +140,9 @@ docker run --rm --read-only --network=none caisson:local demo --json
 
 ---
 
-## 6. Composing the Unified 9-Pillar `xonoxitron` Cybersecurity Suite
+## 6. Composing the Unified 8-Pillar `xonoxitron` Cybersecurity Suite
 
-**`🏗️ CAISSON`** runs **100% standalone** on Day 1 and plugs seamlessly into the rest of the 9-pillar suite over open wire contracts (see the [9-Pillar Dream Team Synergy Playbooks](https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md) for full end-to-end recipes):
+**`🏗️ CAISSON`** runs **100% standalone** on Day 1 and plugs seamlessly into the rest of the 8-pillar suite over open wire contracts (see the [8-Pillar Dream Team Synergy Playbooks](https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md) for full end-to-end recipes):
 
 - **Consuming `⚓ BULKHEAD v0.4.0` Incidents & Shipping `EnvoyWasm` `.bee` Shields:**
   Verify any CAISSON-forged `.bee` capsule directly inside `BULKHEAD` before shadow-gate promotion:
@@ -167,5 +167,5 @@ docker run --rm --read-only --network=none caisson:local demo --json
   `CAPLOCK v0.4.0` verifies `X-Caplock-Declassifier-Digest` in constant time against `caplock_handoff.pinned_mcp_manifests["caisson://declassifier/<id>"]` and fails CLOSED (`403 MANIFEST_DRIFT` + `ContainmentTrigger/v1`) on any drift.
 - **Hardening & Starter Guard Generation (`🧱 SHEARWALL v0.1.0`):**
   Synthesize starter `caisson-guard.csn` specifications directly from Tier 0 MCU / Tier 4 AI-host snapshots with `shearwall export --format suite`, then compile, verify, and FROST-sign them in `CAISSON`.
-- **Offline Enrichment, Untrusted PoV Seeding & Disclosure (`🎯 BORESIGHT v0.6.0`, `💀 METAMORPH v3.2.0` & `🛡️ BOUNTY-REPORT-STUDIO v1.3.0`):**
-  Enrich CAISSON `SARIF 2.1.0` or `CycloneDX 1.6` outputs offline with `boresight enrich /tmp/verify.sarif --fail-on kev`, convert validated SARIF findings into redacted disclosure drafts with `bounty-studio import-sarif`, and optionally feed `BoresightPovSeedV1` (`xonoxitron.caisson.pov-seed.v1`) payloads as untrusted PoV test seeds (strictly gated by `NO_AI_AUTHORED_SPECS` + human `IntentSeal/v1` quorum).
+- **Offline Enrichment & Untrusted PoV Seeding (`🎯 BORESIGHT v0.6.0` & `💀 METAMORPH v3.2.0`):**
+  Enrich CAISSON `SARIF 2.1.0` or `CycloneDX 1.6` outputs offline with `boresight enrich /tmp/verify.sarif --fail-on kev`, and optionally feed `BoresightPovSeedV1` (`xonoxitron.caisson.pov-seed.v1`) payloads as untrusted PoV test seeds (strictly gated by `NO_AI_AUTHORED_SPECS` + human `IntentSeal/v1` quorum).

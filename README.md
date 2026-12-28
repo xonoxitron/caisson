@@ -30,7 +30,7 @@
   <a href="#split-plane-dual-lineage-architecture"><strong>Architecture</strong></a> ·
   <a href="#cli-reference-all-11-subcommands"><strong>CLI Reference</strong></a> ·
   <a href="#live-verification--measured-benchmarks-v011"><strong>Benchmarks</strong></a> ·
-  <a href="#unified-9-pillar-xonoxitron-cybersecurity-suite"><strong>9-Pillar Suite</strong></a> ·
+  <a href="#unified-8-pillar-xonoxitron-cybersecurity-suite"><strong>8-Pillar Suite</strong></a> ·
   <a href="https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md"><strong>Dream Team Playbooks</strong></a> ·
   <a href="docs/BRAND_AND_SEO.md"><strong>Brand &amp; SEO</strong></a> ·
   <a href="llms.txt"><strong><code>llms.txt</code></strong></a>
@@ -272,17 +272,16 @@ Measured directly with `./target/release/caisson bench --iterations 100 --json` 
 
 ---
 
-## Unified 9-Pillar `xonoxitron` Cybersecurity Suite
+## Unified 8-Pillar `xonoxitron` Cybersecurity Suite
 
-**`🏗️ CAISSON`** is **Pillar 2** of Matteo Pisani's (`@xonoxitron`) Unified 9-Pillar Cybersecurity Suite. All nine repositories run **100% standalone** on Day 1 (offline-capable, zero mandatory SaaS) and compose seamlessly across the full AI inference, threat-intelligence, authorized offense, disclosure, build, LangSec foundry, L7 capability, Linux eBPF containment, and Silicon-to-Supercluster hardening lifecycle over open wire contracts (`xonoxitron.metamorph.prior-art.v1`, `xonoxitron.caisson.pov-seed.v1`, `IntentSeal/v1`, `BuildTrustBundle/v1`, 16B `X-Caplock-Lineage`, `KillSignal/v1`, `ContainmentTrigger/v1`, `BeeShieldManifest`/`.bee`, `CaissonDeclassifierManifest/v1`, OCSF `ObservedEdgeV1`, OASIS SARIF 2.1.0, `shearwall.snapshot/v1`, and CycloneDX 1.6). `ASMIE`, `BORESIGHT`, `METAMORPH`, and `BOUNTY-REPORT-STUDIO` operate strictly **outside** the deterministic zero-LLM Rust security TCB (`IRONFORGE`, `CAISSON`, `CAPLOCK`, `BULKHEAD`, `SHEARWALL`), and `METAMORPH` never signs production `IntentSeal/v1` specs (`NO_AI_AUTHORED_SPECS`):
+**`🏗️ CAISSON`** is **Pillar 2** of Matteo Pisani's (`@xonoxitron`) Unified 8-Pillar Cybersecurity Suite. All eight repositories run **100% standalone** on Day 1 (offline-capable, zero mandatory SaaS) and compose seamlessly across the full AI inference, threat-intelligence, authorized offense, build, LangSec foundry, L7 capability, Linux eBPF containment, and Silicon-to-Supercluster hardening lifecycle over open wire contracts (`xonoxitron.metamorph.prior-art.v1`, `xonoxitron.caisson.pov-seed.v1`, `IntentSeal/v1`, `BuildTrustBundle/v1`, 16B `X-Caplock-Lineage`, `KillSignal/v1`, `ContainmentTrigger/v1`, `BeeShieldManifest`/`.bee`, `CaissonDeclassifierManifest/v1`, OCSF `ObservedEdgeV1`, OASIS SARIF 2.1.0, `shearwall.snapshot/v1`, and CycloneDX 1.6). `ASMIE`, `BORESIGHT`, and `METAMORPH` operate strictly **outside** the deterministic zero-LLM Rust security TCB (`IRONFORGE`, `CAISSON`, `CAPLOCK`, `BULKHEAD`, `SHEARWALL`), and `METAMORPH` never signs production `IntentSeal/v1` specs (`NO_AI_AUTHORED_SPECS`):
 
 ```mermaid
 flowchart TB
-    subgraph AI_OFF["Local AI Substrate, Offline Intel, Authorized Offense & Disclosure (Outside Zero-LLM Defense TCB)"]
+    subgraph AI_OFF["Local AI Substrate, Offline Intel & Authorized Offense (Outside Zero-LLM Defense TCB)"]
         AS["⚡ ASMIE (v0.5.0, MIT) - Bare-Metal Assembly/C99 LLM Inference Engine (2.9 KB MCU to 671B MoE)"]
         BS["🎯 BORESIGHT (v0.6.0, MIT) - Offline Threat Intel, Int8 Vector Search & SARIF/SBOM/OCSF Enricher"]
         MM["💀 METAMORPH (v3.2.0, Apache-2.0) - Autonomous Zero-Day Research & PoV Factory"]
-        BRS["🛡️ BOUNTY-REPORT-STUDIO (v1.3.0, MIT) - Zero-Dep Offline Bug Bounty & Disclosure Workbench"]
     end
 
     subgraph BUILD["Pre-Deploy & Out-of-Band Defense Synthesis (0% Runtime Tax, 0 Runtime LLMs)"]
@@ -301,7 +300,6 @@ flowchart TB
     AS -->|"Native Submodule & Air-Gapped Sidecar (:11434)"| BS
     AS -->|"Air-Gapped Local Sidecar (:11434)"| MM
     BS <-->|"xonoxitron.metamorph.prior-art.v1"| MM
-    BS -->|"KEV-Enriched SARIF 2.1.0"| BRS
     MM -->|"OASIS SARIF 2.1.0 Findings"| IF
     MM -->|"Untrusted PoV Seed (xonoxitron.caisson.pov-seed.v1)"| CS
     BS -->|"Curated CTI Packs & SARIF/SBOM Enrich"| IF
@@ -333,16 +331,15 @@ flowchart TB
 | `0A` | [`ASMIE`](https://github.com/xonoxitron/asmie) | `⚡` | `v0.5.0` | Bare-metal Assembly/C99 LLM inference engine (2.9 KB MCU to 671B MoE) |
 | `0B` | [`BORESIGHT`](https://github.com/xonoxitron/boresight) | `🎯` | `v0.6.0` | Offline threat intelligence, int8 vector search & SARIF enricher |
 | `0C` | [`METAMORPH`](https://github.com/xonoxitron/metamorph) | `💀` | `v3.2.0` | Autonomous zero-day research & PoV factory |
-| `0D` | [`BOUNTY-REPORT-STUDIO`](https://github.com/xonoxitron/bounty-report-studio) | `🛡️` | `v1.3.0` | Zero-dep offline Bug Bounty & Vulnerability Disclosure Workbench |
 | `1` | [`IRONFORGE`](https://github.com/xonoxitron/ironforge) | `🔥` | `v0.4.0` | Pre-deploy build, TR39/MCP context.lock, Datalog SBM & ProofLock foundry |
 | `2` | [**`CAISSON`**](https://github.com/xonoxitron/caisson) *(this repository)* | `🏗️` | `v0.1.1` | Watertight LangSec parser & Wasm sandbox foundry (`.bee` & C7 WASI) |
 | `3` | [`CAPLOCK`](https://github.com/xonoxitron/caplock) | `🔐` | `v0.4.0` | Cross-OS L7 Biscuit capability proxy, FIDES taint & keyless LLM/MCP broker |
 | `4` | [`BULKHEAD`](https://github.com/xonoxitron/bulkhead) | `⚓` | `v0.4.0` | Linux eBPF CO-RE flight recorder, Dinic min-cut containment & RAM-KEV |
 | `5` | [`SHEARWALL`](https://github.com/xonoxitron/shearwall) | `🧱` | `v0.1.0` | Silicon-to-Supercluster dynamic hardening engine, live probe & global compliance |
 
-> **Ready-to-Run Cross-Repo Configurations:** See the [9-Pillar Dream Team Synergy Playbooks](https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md) for 6 copy-paste-ready recipes combining all 9 pillars or high-ROI subsets (AI/MCP workstations, Tier 0 MCU shipping, Red-Team & disclosure pipelines, K8s/Frontier GPU farms, and continuous compliance loops).
+> **Ready-to-Run Cross-Repo Configurations:** See the [8-Pillar Dream Team Synergy Playbooks](https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md) for 6 copy-paste-ready recipes combining all 8 pillars or high-ROI subsets (AI/MCP workstations, Tier 0 MCU shipping, Red-Team pipelines, K8s/Frontier GPU farms, and continuous compliance loops).
 
-Related companion project by [`@xonoxitron`](https://github.com/xonoxitron): [`ebpf-sentinel`](https://github.com/xonoxitron/ebpf-sentinel)
+Related standalone companion projects by [`@xonoxitron`](https://github.com/xonoxitron): 🛡️ [`bounty-report-studio`](https://github.com/xonoxitron/bounty-report-studio) · [`ebpf-sentinel`](https://github.com/xonoxitron/ebpf-sentinel)
 
 ---
 
@@ -352,8 +349,8 @@ Related companion project by [`@xonoxitron`](https://github.com/xonoxitron): [`e
 - [docs/BRAND_AND_SEO.md](docs/BRAND_AND_SEO.md) - Official CAISSON visual identity, WCAG AA/AAA Dark/Light palette, 8-SVG asset inventory, adaptive `<picture>` embeds, and GitHub SEO/SEM playbook
 - [ARCHITECTURE.md](ARCHITECTURE.md) - Split-Plane Dual-Lineage topology, TCB boundaries, 4 first-party LangSec `FTLC_PLUGIN`s, `--facts` certifier, `wasmparser`/`wasmi` gates, and wire contracts
 - [THREAT_MODEL.md](THREAT_MODEL.md) - 2027 autonomous offensive-agent 5-attack hardening matrix, FTLC security-caveat compliance matrix, and honest residual risks
-- [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) - Local build, 5-minute workflow, `ftlc-caisson` Stage-2==Stage-3 build, Docker usage, and 9-pillar suite composition
-- [9-Pillar Dream Team Synergy Playbooks](https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md) - 6 ready-to-run cross-repo architectures combining all 9 `xonoxitron` pillars or focused subsets
+- [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) - Local build, 5-minute workflow, `ftlc-caisson` Stage-2==Stage-3 build, Docker usage, and 8-pillar suite composition
+- [8-Pillar Dream Team Synergy Playbooks](https://github.com/xonoxitron/shearwall/blob/main/docs/DREAM_TEAM_PLAYBOOKS.md) - 6 ready-to-run cross-repo architectures combining all 8 `xonoxitron` pillars or focused subsets
 - [SECURITY.md](SECURITY.md) - Vulnerability disclosure policy, Private Vulnerability Reporting, TCB security scope, and EU CRA Article 14 SLAs
 - [CONTRIBUTING.md](CONTRIBUTING.md) - Non-negotiable TCB rules (`#![forbid(unsafe_code)]`, `#![no_std]`, zero runtime LLMs, determinism) and PR verification gates
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) - Community standards (Contributor Covenant v2.1)
