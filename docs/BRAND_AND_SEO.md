@@ -176,7 +176,7 @@ gh repo edit xonoxitron/caisson \
 | :-: | :--- | :--- | :--- |
 | **0A** | ⚡ `xonoxitron/asmie` (`v0.4.1`) | Silicon Vermilion `#FF541F` | Bare-metal local AI substrate (outside CAISSON's zero-LLM TCB) |
 | **0B** | 🎯 `xonoxitron/boresight` (`v0.6.0`) | Bore Vermilion `#FF622E` + Emerald `#5EC98B` | Exports untrusted `BoresightPovSeedV1` (`xonoxitron.caisson.pov-seed.v1`) for Plane-B PoV mutation |
-| **0C** | 🦋 `xonoxitron/metamorph` (`v3.2.0`) | Ice Cyan `#67B7D1` | Feeds untrusted PoV mutation seeds only (`NO_AI_AUTHORED_SPECS`) |
+| **0C** | 💀 `xonoxitron/metamorph` (`v3.2.0`) | Ice Cyan `#67B7D1` | Feeds untrusted PoV mutation seeds only (`NO_AI_AUTHORED_SPECS`) |
 | **1** | 🔥 `xonoxitron/ironforge` (`v0.4.0`) | Molten Orange `#FF5722` | Ingests CAISSON `SBM/v1`, `FormalCertificateV1`, `proof.lock`, `CycloneDX 1.6`, and `SARIF 2.1.0` |
 | **2** | 🧱 **`xonoxitron/caisson`** (`v0.1.1`) | **Copper-Brick `#E05A2B` + Wasm Cyan `#22D3EE` + Emerald `#10B981`** | Out-of-band Split-Plane Dual-Lineage LangSec foundry |
 | **3** | 🔐 `xonoxitron/caplock` (`v0.4.0`) | Electric Cyan `#00E5FF` + Violet `#7C4DFF` | Executes CAISSON signed C7 zero-import WASI declassifiers pinned via BLAKE3 in `BuildTrustBundle/v1` |
